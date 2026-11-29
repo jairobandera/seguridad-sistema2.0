@@ -7,7 +7,7 @@ import { emitirCasa } from "../../core/socket";
 import { enviarPush } from "../../core/notificaciones/push";
 import { enviarSms } from "../../core/notificaciones/sms";
 import { direccionCasa, eventoDTO, EventoDTO, incluirEvento } from "../eventos/evento.dto";
-import { barrioConGuardiaDeCasa, guardiasDeCasa } from "../barrios/barrio.service";
+import { aplanarBarrio, barrioConGuardiaDeCasa, guardiasDeCasa, selectCasaDireccion } from "../barrios/barrio.service";
 import { enviarComando } from "../../core/mqtt/comandos";
 
 /** Eventos más viejos que esto (llegados tarde desde la cola de la placa) no disparan alarma. */
@@ -349,7 +349,38 @@ export async function cambiarAlarma(usuarioId: number, casaId: number, armada: b
 // ---------------------------------------------------------------------------
 // Conexión de los dispositivos
 // ---------------------------------------------------------------------------
-export async function registrarConexion(disp: Dispositivo, online: boolean) {
+// Con la alarma desarmada, el aviso de "sin conexión" espera esto: los cortes cortos de WiFi no molestan
+export const AVISO_OFFLINE_DESARMADA_MS = 5 * 60_000;
+// Mientras siga desconectada se recuerda cada 6 h; pasados 2 días, una vez por día
+export const RECORDATORIO_OFFLINE_MS = 6 * 3_600_000;
+const RECORDATORIO_OFFLINE_LARGO_MS = 24 * 3_600_000;
+const OFFLINE_LARGO_MS = 48 * 3_600_000;
+
+/** Con poca batería en el último dato, lo más probable es que se haya apagado por eso. */
+function motivoBateria(disp: Pick<Dispositivo, "bateria">) {
+  return disp.bateria != null && disp.bateria <= BATERIA_SOSPECHA_PCT
+    ? ` (seguramente se quedó sin batería: tenía ${disp.bateria} %)`
+    : "";
+}
+
+/** "40 min", "6 h", "1 día y 3 h" */
+function duracionTexto(ms: number) {
+  const min = Math.round(ms / 60_000);
+  if (min < 60) return `${min} min`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `${h} h`;
+  const dias = Math.floor(h / 24);
+  const resto = h % 24;
+  return `${dias} ${dias === 1 ? "día" : "días"}${resto ? ` y ${resto} h` : ""}`;
+}
+
+/**
+ * Conexión de un dispositivo. `motivo` (al desconectarse): lo que vio el servidor (ver broker.ts).
+ * - Armada: alerta y aviso al instante (familia, guardia y SMS), como siempre.
+ * - Desarmada: solo queda registrado; si sigue desconectada 5 min se avisa (revisarDesconectadas).
+ * - Al volver: si se había avisado que estaba desconectada, se avisa que volvió.
+ */
+export async function registrarConexion(disp: Dispositivo, online: boolean, motivo?: string) {
   if (!disp.casaId) return;
   const casa = await prisma.casa.findUnique({ where: { id: disp.casaId } });
   if (!casa) return;
@@ -365,30 +396,101 @@ export async function registrarConexion(disp: Dispositivo, online: boolean) {
     dispositivoId: disp.id,
     alarmaArmada: casa.alarmaArmada,
     origen: "MQTT",
+    valor: online ? null : (motivo ?? null),
     requiereAtencion: !online && vigilado,
   });
   await emitirEstadoCasa(casa.id);
+  const lugar = direccionCasa(evento.casa);
+  const que = nombreDispositivo(disp.nombre, "el dispositivo de seguridad");
 
-  if (!online) {
-    const { miembrosIds, guardiasIds } = await destinatarios(casa.id);
-    const lugar = direccionCasa(evento.casa);
-    const que = nombreDispositivo(disp.nombre, "el dispositivo de seguridad");
-    // Con poca batería en el último dato, lo más probable es que se haya apagado por eso
-    const porBateria = disp.bateria != null && disp.bateria <= BATERIA_SOSPECHA_PCT;
-    const motivo = porBateria ? ` (seguramente se quedó sin batería: tenía ${disp.bateria} %)` : "";
-    await enviarPush(
-      vigilado ? [...miembrosIds, ...guardiasIds] : miembrosIds,
-      {
-        titulo: "Dispositivo sin conexión",
-        cuerpo: `${lugar}: ${que} se desconectó${motivo}`,
-        datos: { tipo: "OFFLINE", eventoId: evento.id, casaId: casa.id },
-        tipo: "OFFLINE",
-      },
-      evento.id,
-    );
-    if (vigilado) {
-      await enviarSmsCasa(casa.id, evento.id, `AVISO: ${que} de ${lugar} se desconectó con la alarma armada${motivo}.`);
+  if (online) {
+    const avisado = disp.avisoOfflineEn != null;
+    const desde = disp.offlineDesde;
+    if (desde || avisado) {
+      await prisma.dispositivo.update({ where: { id: disp.id }, data: { offlineDesde: null, avisoOfflineEn: null } });
     }
+    if (avisado) {
+      const { miembrosIds } = await destinatarios(casa.id);
+      const cuanto = desde ? ` después de ${duracionTexto(Date.now() - desde.getTime())}` : "";
+      await enviarPush(
+        miembrosIds,
+        {
+          titulo: "✅ Dispositivo conectado de nuevo",
+          cuerpo: `${lugar}: ${que} volvió a conectarse${cuanto}`,
+          datos: { tipo: "ONLINE", eventoId: evento.id, casaId: casa.id },
+          tipo: "ONLINE",
+        },
+        evento.id,
+      );
+    }
+    return;
+  }
+
+  // Desconectada: se anota desde cuándo (para los recordatorios)
+  await prisma.dispositivo.update({
+    where: { id: disp.id },
+    data: { offlineDesde: new Date(), avisoOfflineEn: vigilado ? new Date() : null },
+  });
+  if (!vigilado) return; // se avisa recién si sigue así (revisarDesconectadas)
+
+  const { miembrosIds, guardiasIds } = await destinatarios(casa.id);
+  const porBateria = motivoBateria(disp);
+  await enviarPush(
+    [...miembrosIds, ...guardiasIds],
+    {
+      titulo: "Dispositivo sin conexión",
+      cuerpo: `${lugar}: ${que} se desconectó${porBateria}`,
+      datos: { tipo: "OFFLINE", eventoId: evento.id, casaId: casa.id },
+      tipo: "OFFLINE",
+    },
+    evento.id,
+  );
+  await enviarSmsCasa(casa.id, evento.id, `AVISO: ${que} de ${lugar} se desconectó con la alarma armada${porBateria}.`);
+}
+
+/**
+ * Corre cada minuto: avisa a la familia de los dispositivos que siguen sin conexión.
+ * Primer aviso a los 5 min (si no se avisó al instante por estar armada) y después un recordatorio
+ * cada 6 h (cada 24 h pasados 2 días), hasta que vuelva o lo desvinculen.
+ */
+export async function revisarDesconectadas(ahora = new Date()) {
+  const t = ahora.getTime();
+  const pendientes = await prisma.dispositivo.findMany({
+    where: {
+      online: false,
+      casaId: { not: null },
+      offlineDesde: { not: null },
+      OR: [
+        { avisoOfflineEn: null, offlineDesde: { lte: new Date(t - AVISO_OFFLINE_DESARMADA_MS) } },
+        { avisoOfflineEn: { lte: new Date(t - RECORDATORIO_OFFLINE_MS) } },
+      ],
+    },
+  });
+  for (const d of pendientes) {
+    const desde = d.offlineDesde!;
+    const hace = t - desde.getTime();
+    const previo = d.avisoOfflineEn;
+    // Pasados 2 días, un recordatorio por día
+    if (previo && hace > OFFLINE_LARGO_MS && t - previo.getTime() < RECORDATORIO_OFFLINE_LARGO_MS) continue;
+    // Atómico: si dos procesos revisan a la vez, avisa uno solo
+    const r = await prisma.dispositivo.updateMany({
+      where: { id: d.id, online: false, avisoOfflineEn: previo },
+      data: { avisoOfflineEn: ahora },
+    });
+    if (r.count === 0) continue;
+    const casa = await prisma.casa.findUnique({ where: { id: d.casaId! }, select: selectCasaDireccion });
+    if (!casa) continue;
+    const lugar = direccionCasa(aplanarBarrio(casa));
+    const que = nombreDispositivo(d.nombre, "el dispositivo de seguridad");
+    const { miembrosIds } = await destinatarios(d.casaId!);
+    await enviarPush(miembrosIds, {
+      titulo: previo ? "Sigue sin conexión" : "Dispositivo sin conexión",
+      cuerpo: previo
+        ? `${lugar}: ${que} lleva ${duracionTexto(hace)} sin conexión${motivoBateria(d)}. Fijate que esté prendido y con WiFi.`
+        : `${lugar}: ${que} se desconectó hace ${duracionTexto(hace)}${motivoBateria(d)}`,
+      datos: { tipo: "OFFLINE", casaId: d.casaId },
+      tipo: "OFFLINE",
+    });
   }
 }
 

@@ -171,6 +171,18 @@ describe("broker MQTT", () => {
     expect(
       await esperar(async () => !(await prisma.dispositivo.findUniqueOrThrow({ where: { deviceId: DEVICE } })).online, 20000),
     ).toBe(true);
+    // Queda anotado por qué se cortó y desde cuándo (para los recordatorios)
+    expect(
+      await esperar(async () => (await prisma.dispositivo.findUniqueOrThrow({ where: { deviceId: DEVICE } })).offlineDesde !== null),
+    ).toBe(true);
+    expect(
+      await esperar(
+        async () =>
+          (await prisma.evento.findFirst({ where: { tipo: "DISPOSITIVO_OFFLINE" }, orderBy: { id: "desc" } }))?.valor ===
+          "conexion_cerrada", // corte sin error del socket
+        5000,
+      ),
+    ).toBe(true);
   });
 });
 

@@ -18,7 +18,8 @@ import { igualesSeguro, sha256 } from "../cripto";
 
 export type TipoMensaje = "state" | "event" | "telemetry" | "ack" | "log";
 export type ManejadorMensaje = (deviceId: string, tipo: TipoMensaje, payload: Buffer) => void;
-export type ManejadorConexion = (deviceId: string, conectado: boolean) => void;
+/** `motivo` (solo al desconectarse): por qué se cortó, visto desde el servidor. */
+export type ManejadorConexion = (deviceId: string, conectado: boolean, motivo?: string) => void;
 
 const TOPIC_PLACA = /^dev\/([0-9A-F]{12})\/(state|event|telemetry|ack|log)$/;
 
@@ -45,6 +46,20 @@ function errorServidor(): AuthenticateError {
 const clientesDe = (b: Aedes | null) => ((b as unknown as { clients?: Record<string, Client> })?.clients ?? {});
 
 const deviceIdDe = (c: Client | null): string | undefined => (c as unknown as { deviceId?: string } | null)?.deviceId;
+
+/**
+ * Por qué se cortó una placa:
+ * - sin_respuesta: dejó de mandar datos (ni el "ping" cada 30 s): se colgó, se quedó sin WiFi o sin batería.
+ *   El servidor la corta a los 45 s.
+ * - conexion_perdida: la conexión dio error (WiFi o internet de la casa).
+ * - conexion_cerrada: se cerró sin error (corte de red, reinicio de la placa o desvinculación).
+ */
+function motivoDesconexion(c: Client): string {
+  const err = (c as unknown as { ultimoError?: string }).ultimoError;
+  if (!err) return "conexion_cerrada";
+  if (/keep ?alive/i.test(err)) return "sin_respuesta";
+  return "conexion_perdida";
+}
 
 export function crearBroker(): Aedes {
   broker = createBroker({
@@ -93,9 +108,16 @@ export function crearBroker(): Aedes {
   });
   broker.on("clientDisconnect", (c) => {
     const id = deviceIdDe(c);
-    if (id) manejadoresConexion.forEach((h) => h(id, false));
+    if (!id) return;
+    const motivo = motivoDesconexion(c);
+    logger.info({ deviceId: id, motivo }, "MQTT: placa desconectada");
+    manejadoresConexion.forEach((h) => h(id, false, motivo));
   });
-  broker.on("clientError", (c, err) => logger.debug({ id: c.id, err: err.message }, "MQTT: error de cliente"));
+  broker.on("clientError", (c, err) => {
+    // Se guarda para explicar la desconexión que viene después (ej. "keep alive timeout")
+    (c as unknown as { ultimoError?: string }).ultimoError = err.message;
+    logger.debug({ id: c.id, err: err.message }, "MQTT: error de cliente");
+  });
   return broker;
 }
 

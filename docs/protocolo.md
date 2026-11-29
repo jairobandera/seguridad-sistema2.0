@@ -105,7 +105,7 @@ solo a `dev/{deviceId}/cmd`.
 
 | Topic | Sentido | QoS | Retain | Payload |
 |---|---|---|---|---|
-| `dev/{id}/state` | placa → | 1 | sí | `{"online":true,"puerta":"abierta"\|"cerrada","fw":"2.0.0","ssid":"…","rssi":-60,"ip":"…","bat":85,"mv":4010}` |
+| `dev/{id}/state` | placa → | 1 | sí | `{"online":true,"puerta":"abierta"\|"cerrada","fw":"2.0.0","ssid":"…","rssi":-60,"ip":"…","bat":85,"mv":4010,"carga":false,"diag":{…}}` |
 | `dev/{id}/state` (LWT) | broker → | 1 | sí | `{"online":false}` |
 | `dev/{id}/event` | placa → | 1 | no | `{"seq":12,"tipo":"PUERTA_ABIERTA"\|"PUERTA_CERRADA","ts":1730000000}` |
 | `dev/{id}/telemetry` | placa → | 0 | no | `{"rssi":-61,"uptime":3600,"heap":120000,"bat":85,"mv":4010,"carga":false}` cada 60 s. `carga`: el cargador de la pila está enchufado (mientras tanto `bat` sube de a poco, como en un celular) |
@@ -119,7 +119,18 @@ solo a `dev/{deviceId}/cmd`.
 - `state` se publica al conectar, cuando cambia la puerta y cuando cambia el WiFi.
 - El backend toma el `deviceId` **solo del topic**, nunca del payload.
 - Offline: por LWT o desconexión, con 30 s de gracia (evita falsas alarmas por cortes breves);
-  respaldo: 150 s sin `state` ni `telemetry`.
+  respaldo: 150 s sin `state` ni `telemetry`. El evento `DISPOSITIVO_OFFLINE` guarda en `valor` lo que vio el
+  servidor: `sin_respuesta` (dejó de mandar el ping de 30 s), `conexion_perdida` (error de red) o `conexion_cerrada`.
+- Avisos de "sin conexión": con la alarma armada al instante (familia, guardia y SMS); desarmada, recién si
+  sigue desconectada 5 min (solo la familia). Mientras siga así se recuerda cada 6 h (cada 24 h pasados 2 días)
+  y al volver se avisa "conectado de nuevo" (push `tipo: "ONLINE"`) solo si se había avisado la desconexión.
+- `diag` (firmware 2.2+, opcional, en el `state` al conectar): qué pasó desde el último reporte.
+  `{"wifi":200,"cw":2,"cm":3,"rr":"watchdog","up":600,"ps":"min"}` = motivo del último corte de WiFi
+  (código del ESP32), cortes de WiFi, cortes de la conexión con el servidor, motivo del último reinicio (solo
+  recién prendida), segundos prendida y ahorro del WiFi aplicado (`max`/`min`). Se guarda en el `valor` del
+  evento `DISPOSITIVO_ONLINE`.
+- La telemetría (cada 60 s) se escribe en la base solo si cambió el %, el cargador o la señal (±10 dBm), o cada
+  10 min. Cada 10 min (y al enchufar/desenchufar el cargador) se guarda una lectura en `LecturaBateria` (30 días).
 - Si el broker rechaza las credenciales (CONNACK 4 o 5) 20 veces seguidas (~2 min), la placa se considera
   desvinculada: borra sus credenciales MQTT y abre el Bluetooth. Si el backend no puede verificarlas por un
   error propio (ej. MySQL caído) responde CONNACK 3 (servidor no disponible), que la placa no cuenta.

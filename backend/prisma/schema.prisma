@@ -159,11 +159,32 @@ model Dispositivo {
   vinculadoEn     DateTime?
   ultimoSeq       Int       @default(0)
   creadoEn        DateTime  @default(now())
+  // Sin conexión desde (null = conectada) y último aviso de "sin conexión" mandado a la familia.
+  // Mientras siga desconectada se recuerda cada 6 h (ver alarma.service revisarDesconectadas)
+  offlineDesde    DateTime?
+  avisoOfflineEn  DateTime?
 
   casaId Int?
   casa   Casa? @relation(fields: [casaId], references: [id], onDelete: SetNull)
 
-  eventos Evento[]
+  eventos  Evento[]
+  lecturas LecturaBateria[]
+}
+
+// Historial de batería y señal: una lectura cada 10 min por placa (y al enchufar/desenchufar el cargador).
+// Sirve para calibrar el % y ver cuánto dura la pila. Se borra a los 30 días (ver mantenimiento.ts)
+model LecturaBateria {
+  id        Int      @id @default(autoincrement())
+  fechaHora DateTime @default(now())
+  bateria   Int?
+  mv        Int?
+  cargando  Boolean  @default(false)
+  rssi      Int?
+
+  dispositivoId Int
+  dispositivo   Dispositivo @relation(fields: [dispositivoId], references: [id], onDelete: Cascade)
+
+  @@index([dispositivoId, fechaHora])
 }
 
 model CodigoVinculacion {
@@ -218,6 +239,7 @@ model Evento {
   @@index([casaId, fechaHora])
   @@index([tipo, fechaHora])
   @@index([dispositivoId, fechaHora])
+  @@index([fechaHora]) // limpieza de los eventos viejos
 }
 
 model EventoEstado {
@@ -261,6 +283,7 @@ model Notificacion {
   evento    Evento?  @relation(fields: [eventoId], references: [id], onDelete: SetNull)
 
   @@index([eventoId])
+  @@index([enviadoEn]) // limpieza de las viejas
 }
 
 model Sesion {

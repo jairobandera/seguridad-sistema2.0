@@ -3,8 +3,14 @@ import request from "supertest";
 import { prisma } from "../src/core/prisma";
 import { enviarPush } from "../src/core/notificaciones/push";
 import { enviarSms } from "../src/core/notificaciones/sms";
-import { _reiniciarEstadoInterno, cambiarAlarma, estadoCasa } from "../src/modules/alarma/alarma.service";
-import { _colasVacias, _procesarMensaje } from "../src/modules/dispositivos/dispositivo.mqtt";
+import {
+  _reiniciarEstadoInterno,
+  cambiarAlarma,
+  estadoCasa,
+  revisarDesconectadas,
+} from "../src/modules/alarma/alarma.service";
+import { _colasVacias, _olvidarFotos, _procesarMensaje } from "../src/modules/dispositivos/dispositivo.mqtt";
+import { limpiarViejos } from "../src/modules/mantenimiento/mantenimiento";
 import { app, auth, crearBarrio, crearUsuario, escenario, limpiarBase, token, vincularPlaca } from "./ayudas";
 
 vi.mock("../src/core/notificaciones/push", () => ({ enviarPush: vi.fn(async () => 1), esTokenPushValido: () => true }));
@@ -29,6 +35,7 @@ const puerta = (abierta: boolean, extra: { seq?: number; ts?: number } = {}) =>
 beforeEach(async () => {
   await limpiarBase();
   _reiniciarEstadoInterno();
+  _olvidarFotos();
   vi.mocked(enviarPush).mockClear();
   vi.mocked(enviarSms).mockClear();
   seq = 0;
@@ -308,16 +315,161 @@ describe("batería baja", () => {
 
   it("si se desconecta con poca batería, el aviso dice que seguramente fue la batería", async () => {
     const desconexion = () => vi.mocked(enviarPush).mock.calls.filter((c) => c[1].tipo === "OFFLINE").at(-1)![1].cuerpo;
+    // Desarmada: el aviso sale si sigue desconectada 5 min
+    const enCincoMin = () => revisarDesconectadas(new Date(Date.now() + 6 * 60_000));
     await _procesarMensaje(DEVICE, "state", { online: true, puerta: "cerrada" });
     await bateria(60);
     await _procesarMensaje(DEVICE, "state", { online: false });
     await _colasVacias();
+    await enCincoMin();
     expect(desconexion()).not.toContain("batería");
 
     await _procesarMensaje(DEVICE, "state", { online: true, puerta: "cerrada" });
     await bateria(8);
     await _procesarMensaje(DEVICE, "state", { online: false });
     await _colasVacias();
+    await enCincoMin();
     expect(desconexion()).toContain("sin batería: tenía 8 %");
+  });
+});
+
+describe("avisos de desconexión", () => {
+  const pushes = (tipo: string) => vi.mocked(enviarPush).mock.calls.filter((c) => c[1].tipo === tipo);
+  const minutos = (m: number) => new Date(Date.now() + m * 60_000);
+  const conectar = () => _procesarMensaje(DEVICE, "state", { online: true, puerta: "cerrada" });
+  const desconectar = async () => {
+    await _procesarMensaje(DEVICE, "state", { online: false });
+    await _colasVacias();
+  };
+
+  it("desarmada: un corte corto no avisa nada", async () => {
+    await conectar();
+    await desconectar();
+    await revisarDesconectadas(minutos(3));
+    await conectar();
+    await revisarDesconectadas(minutos(10));
+    expect(pushes("OFFLINE")).toHaveLength(0);
+    expect(pushes("ONLINE")).toHaveLength(0);
+    // Igual queda registrado en la actividad
+    expect(await prisma.evento.count({ where: { tipo: "DISPOSITIVO_OFFLINE" } })).toBe(1);
+  });
+
+  it("desarmada: avisa a los 5 min, recuerda cada 6 h y avisa cuando vuelve", async () => {
+    await conectar();
+    await desconectar();
+    await revisarDesconectadas(minutos(6));
+    await revisarDesconectadas(minutos(7)); // no repite
+    expect(pushes("OFFLINE")).toHaveLength(1);
+    expect(pushes("OFFLINE")[0][1].titulo).toBe("Dispositivo sin conexión");
+    expect(pushes("OFFLINE")[0][0]).not.toContain(e.guardia.id); // desarmada: solo la familia
+
+    await revisarDesconectadas(minutos(6 + 5 * 60)); // todavía no pasaron 6 h del aviso
+    expect(pushes("OFFLINE")).toHaveLength(1);
+    await revisarDesconectadas(minutos(6 + 6 * 60 + 1));
+    expect(pushes("OFFLINE")).toHaveLength(2);
+    expect(pushes("OFFLINE")[1][1].titulo).toBe("Sigue sin conexión");
+    expect(pushes("OFFLINE")[1][1].cuerpo).toContain("lleva 6 h sin conexión");
+
+    await conectar();
+    expect(pushes("ONLINE")).toHaveLength(1);
+    expect(pushes("ONLINE")[0][1].cuerpo).toContain("volvió a conectarse");
+    const d = await prisma.dispositivo.findUniqueOrThrow({ where: { deviceId: DEVICE } });
+    expect(d.offlineDesde).toBeNull();
+    expect(d.avisoOfflineEn).toBeNull();
+    await revisarDesconectadas(minutos(24 * 60));
+    expect(pushes("OFFLINE")).toHaveLength(2);
+  });
+
+  it("pasados 2 días el recordatorio es una vez por día", async () => {
+    await conectar();
+    await desconectar();
+    const desde = Date.now();
+    const en = (h: number) => new Date(desde + h * 3_600_000);
+    for (const h of [0.1, 6.1, 12.2, 18.3, 24.4, 30.5, 36.6, 42.7, 48.8]) await revisarDesconectadas(en(h));
+    const hasta48 = pushes("OFFLINE").length;
+    expect(hasta48).toBe(8); // aviso + 7 recordatorios; a las 48,8 h ya es "una vez por día"
+    await revisarDesconectadas(en(55)); // solo 6 h después del último: ya no
+    expect(pushes("OFFLINE")).toHaveLength(hasta48);
+    await revisarDesconectadas(en(73));
+    expect(pushes("OFFLINE")).toHaveLength(hasta48 + 1);
+  });
+
+  it("armada: avisa al instante (con guardia) y después recuerda a la familia cada 6 h", async () => {
+    await cambiarAlarma(e.dueno.id, e.casa.id, true);
+    await conectar();
+    await desconectar();
+    expect(pushes("OFFLINE")).toHaveLength(1);
+    expect(pushes("OFFLINE")[0][0]).toContain(e.guardia.id);
+    await revisarDesconectadas(minutos(10));
+    expect(pushes("OFFLINE")).toHaveLength(1);
+    await revisarDesconectadas(minutos(6 * 60 + 1));
+    expect(pushes("OFFLINE")).toHaveLength(2);
+    expect(pushes("OFFLINE")[1][0]).not.toContain(e.guardia.id);
+  });
+});
+
+describe("telemetría e historial", () => {
+  const telemetria = (bat: number, extra: object = {}) =>
+    _procesarMensaje(DEVICE, "telemetry", { rssi: -60, bat, mv: 3300 + bat * 9, ...extra });
+  const lecturas = () => prisma.lecturaBateria.count();
+
+  it("solo escribe si algo cambia y guarda una lectura en el historial (y al enchufar el cargador)", async () => {
+    await telemetria(50);
+    const primera = (await prisma.dispositivo.findUniqueOrThrow({ where: { deviceId: DEVICE } })).ultimaConexion;
+    expect(await lecturas()).toBe(1);
+
+    await telemetria(50); // igual: no toca la base
+    expect((await prisma.dispositivo.findUniqueOrThrow({ where: { deviceId: DEVICE } })).ultimaConexion).toEqual(primera);
+    await telemetria(50, { rssi: -64 }); // la señal varía poco: tampoco
+    expect((await prisma.dispositivo.findUniqueOrThrow({ where: { deviceId: DEVICE } })).wifiRssi).toBe(-60);
+
+    await telemetria(49); // cambió el %: se guarda, pero el historial es cada 10 min
+    expect((await prisma.dispositivo.findUniqueOrThrow({ where: { deviceId: DEVICE } })).bateria).toBe(49);
+    expect(await lecturas()).toBe(1);
+
+    await telemetria(49, { carga: true }); // enchufaron el cargador: lectura nueva
+    expect(await lecturas()).toBe(2);
+    const ultima = await prisma.lecturaBateria.findFirstOrThrow({ orderBy: { id: "desc" } });
+    expect(ultima).toMatchObject({ bateria: 49, cargando: true, rssi: -60 });
+  });
+
+  it("guarda el diagnóstico que manda la placa al reconectarse", async () => {
+    await _procesarMensaje(DEVICE, "state", {
+      online: true,
+      puerta: "cerrada",
+      diag: { wifi: 200, cw: 2, cm: 3, rr: "watchdog", up: 600, ps: "min" },
+    });
+    const ev = await prisma.evento.findFirstOrThrow({ where: { tipo: "DISPOSITIVO_ONLINE" }, orderBy: { id: "desc" } });
+    expect(ev.valor).toContain("cortes WiFi: 2 (motivo 200)");
+    expect(ev.valor).toContain("reinicio: watchdog");
+  });
+});
+
+describe("limpieza de datos viejos", () => {
+  it("borra lo viejo según su tipo y deja lo reciente", async () => {
+    const d = await prisma.dispositivo.findUniqueOrThrow({ where: { deviceId: DEVICE } });
+    const diasAtras = (n: number) => new Date(Date.now() - n * 86_400_000);
+    const evento = (severidad: "INFO" | "CRITICA", dias: number) =>
+      prisma.evento.create({ data: { tipo: "PRUEBA", severidad, casaId: e.casa.id, fechaHora: diasAtras(dias) } });
+    await evento("INFO", 100);
+    await evento("INFO", 10);
+    const alarmaVieja = await evento("CRITICA", 100);
+    await evento("CRITICA", 400);
+    await prisma.lecturaBateria.createMany({
+      data: [
+        { dispositivoId: d.id, bateria: 50, fechaHora: diasAtras(40) },
+        { dispositivoId: d.id, bateria: 60, fechaHora: diasAtras(5) },
+      ],
+    });
+    await prisma.notificacion.create({ data: { tipo: "PUSH", mensaje: "vieja", enviadoEn: diasAtras(100), eventoId: alarmaVieja.id } });
+
+    const r = await limpiarViejos();
+    expect(r).toMatchObject({ eventosInfo: 1, eventosAlerta: 1, notificaciones: 1, historialBateria: 1 });
+    const quedan = await prisma.evento.findMany({ where: { tipo: "PRUEBA" }, orderBy: { fechaHora: "asc" } });
+    expect(quedan.map((x) => [x.severidad, Math.round((Date.now() - x.fechaHora.getTime()) / 86_400_000)])).toEqual([
+      ["CRITICA", 100],
+      ["INFO", 10],
+    ]);
+    expect(await prisma.lecturaBateria.count()).toBe(1);
   });
 });
