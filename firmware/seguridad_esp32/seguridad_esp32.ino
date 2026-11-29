@@ -119,6 +119,48 @@ void publicarEstado() {
     mqttmgr::publicarEstado(sensor::puertaAbierta(), red::ssidActual(), red::rssi(), red::ip(), bateria::medir());
 }
 
+// Diagnóstico: cortes ya informados al servidor y si ya se informó el motivo del reinicio
+uint32_t cortesWifiInformados = 0;
+uint32_t cortesMqttInformados = 0;
+bool reinicioInformado = false;
+// Cortes ya vistos por el loop (para el ahorro adaptativo del WiFi)
+uint32_t cortesWifiVistos = 0;
+uint32_t cortesMqttVistos = 0;
+
+const char* codigoReinicio();
+
+/** Al (re)conectarse: el estado + qué pasó desde el último reporte (cortes, reinicio). */
+void publicarEstadoConDiag() {
+  if (!mqttmgr::conectado()) return;
+  mqttmgr::Diag d;
+  uint32_t cw = red::cortes(), cm = mqttmgr::cortes();
+  d.cortesWifi = cw - cortesWifiInformados;
+  d.motivoWifi = red::motivoUltimoCorte();
+  d.cortesMqtt = cm - cortesMqttInformados;
+  d.reinicio = reinicioInformado ? nullptr : codigoReinicio();
+  d.prendidaSeg = millis() / 1000;
+  d.ahorroWifi = energia::ahorroWifi();
+  if (mqttmgr::publicarEstado(sensor::puertaAbierta(), red::ssidActual(), red::rssi(), red::ip(), bateria::medir(), &d) >= 0) {
+    cortesWifiInformados = cw;
+    cortesMqttInformados = cm;
+    reinicioInformado = true;
+  }
+  consola.printf("[diag] cortes WiFi %lu (motivo %u), cortes servidor %lu, ahorro WiFi %s\n",
+                 static_cast<unsigned long>(d.cortesWifi), d.motivoWifi, static_cast<unsigned long>(d.cortesMqtt),
+                 d.ahorroWifi);
+}
+
+/** Cada corte nuevo de WiFi o del servidor le avisa al ahorro adaptativo. */
+void revisarCortes() {
+  uint32_t cw = red::cortes(), cm = mqttmgr::cortes();
+  if (cw != cortesWifiVistos || cm != cortesMqttVistos) {
+    // Un corte de WiFi también corta el servidor: se cuenta una vez
+    energia::avisarCorte();
+    cortesWifiVistos = cw;
+    cortesMqttVistos = cm;
+  }
+}
+
 void programarReinicio(unsigned long ms, bool borrar) {
   reinicioEn = millis() + ms;
   borrarAlReiniciar = borrar;
@@ -304,6 +346,22 @@ const char* motivoReinicio() {
   }
 }
 
+// Motivo del último reinicio, corto y sin tildes (va en el diagnóstico al servidor)
+const char* codigoReinicio() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "corriente";
+    case ESP_RST_SW: return "pedido";
+    case ESP_RST_PANIC: return "error";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_BROWNOUT: return "tension_baja";
+    case ESP_RST_DEEPSLEEP: return "reposo";
+    case ESP_RST_EXT: return "boton";
+    default: return "desconocido";
+  }
+}
+
 // Lo primero que ve el admin al abrir el monitor
 void imprimirResumen() {
   unsigned long seg = millis() / 1000;
@@ -312,8 +370,11 @@ void imprimirResumen() {
                  motivoReinicio());
   consola.printf("WiFi: %s (%d dBm) IP %s | memoria libre: %u bytes\n", red::ssidActual().c_str(), red::rssi(),
                  red::ip().c_str(), static_cast<unsigned>(ESP.getFreeHeap()));
-  consola.printf("Puerta: %s | modo ahorro: %s\n", sensor::puertaAbierta() ? "ABIERTA" : "CERRADA",
-                 energia::enAhorro() ? "si" : "no");
+  consola.printf("Puerta: %s | modo ahorro: %s (WiFi %s)\n", sensor::puertaAbierta() ? "ABIERTA" : "CERRADA",
+                 energia::enAhorro() ? "si" : "no", energia::ahorroWifi());
+  consola.printf("Cortes desde que se prendio: WiFi %lu (ultimo motivo %u), servidor %lu\n",
+                 static_cast<unsigned long>(red::cortes()), red::motivoUltimoCorte(),
+                 static_cast<unsigned long>(mqttmgr::cortes()));
   imprimirBateria(bateria::medir());
 }
 
@@ -477,9 +538,10 @@ void loop() {
   avanzarTrabajo();
 
   // MQTT
+  revisarCortes();
   if (mqttmgr::recienConectado()) {
     consola.println("[mqtt] conectado");
-    publicarEstado();
+    publicarEstadoConDiag();
   }
   comandosMqtt();
   enviarCola();
@@ -507,7 +569,7 @@ void loop() {
 
   // WiFi caído mucho tiempo (¿cambiaron el router?): abre el Bluetooth para reconfigurar
   if (!modoConfig() && red::caidoHace() > WIFI_CAIDO_ABRE_BLE_MS) {
-    consola.println("WiFi caido hace 5 min: Bluetooth abierto");
+    consola.printf("WiFi caido hace %lu min: Bluetooth abierto\n", WIFI_CAIDO_ABRE_BLE_MS / 60000UL);
     abrirModoConfig(MODO_CONFIG_MS);
     bleAbiertoPorCaida = true;
   }

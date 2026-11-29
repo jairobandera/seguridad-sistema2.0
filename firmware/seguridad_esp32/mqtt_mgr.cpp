@@ -10,6 +10,7 @@ String url_, user_, pass_, base_, topicEstado_, topicCmd_, lwt_;
 volatile bool conectado_ = false;
 volatile bool recienConectado_ = false;
 volatile int rechazos_ = 0;
+volatile uint32_t cortes_ = 0;  // cortes de la conexión con el servidor desde que se prendió
 QueueHandle_t colaComandos = nullptr;
 QueueHandle_t colaPublicados = nullptr;
 
@@ -23,6 +24,7 @@ void alEvento(void*, esp_event_base_t, int32_t id, void* datos) {
       esp_mqtt_client_subscribe(cliente, topicCmd_.c_str(), 1);
       break;
     case MQTT_EVENT_DISCONNECTED:
+      if (conectado_) cortes_++;  // solo si estaba conectada (los reintentos fallidos no cuentan)
       conectado_ = false;
       break;
     case MQTT_EVENT_PUBLISHED:
@@ -119,8 +121,10 @@ bool recienConectado() {
 }
 
 int rechazos() { return rechazos_; }
+uint32_t cortes() { return cortes_; }
 
-int publicarEstado(bool puertaAbierta, const String& ssid, int rssi, const String& ip, const bateria::Lectura& bat) {
+int publicarEstado(bool puertaAbierta, const String& ssid, int rssi, const String& ip, const bateria::Lectura& bat,
+                   const Diag* diag) {
   JsonDocument doc;
   doc["online"] = true;
   doc["puerta"] = puertaAbierta ? "abierta" : "cerrada";
@@ -132,6 +136,18 @@ int publicarEstado(bool puertaAbierta, const String& ssid, int rssi, const Strin
     doc["bat"] = bat.pct;
     doc["mv"] = bat.mv;
     doc["carga"] = bat.cargando;
+  }
+  if (diag) {
+    // Qué pasó desde el último reporte (el servidor lo guarda en el evento de reconexión)
+    JsonObject d = doc["diag"].to<JsonObject>();
+    if (diag->cortesWifi) {
+      d["cw"] = diag->cortesWifi;
+      d["wifi"] = diag->motivoWifi;
+    }
+    if (diag->cortesMqtt) d["cm"] = diag->cortesMqtt;
+    if (diag->reinicio) d["rr"] = diag->reinicio;
+    d["up"] = diag->prendidaSeg;
+    d["ps"] = diag->ahorroWifi;
   }
   return publicar(topicEstado_, doc, 1, true);
 }

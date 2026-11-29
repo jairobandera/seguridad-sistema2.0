@@ -11,6 +11,8 @@ volatile bool conectado_ = false;
 volatile uint8_t ultimoMotivo_ = 0;
 volatile uint8_t fallosClave_ = 0;
 volatile uint8_t fallosSinRed_ = 0;
+volatile uint32_t cortes_ = 0;       // cortes del WiFi estando conectada, desde que se prendió
+volatile uint8_t motivoCorte_ = 0;   // motivo del último (código WIFI_REASON_*: 200 = sin señal del router, etc.)
 unsigned long caidoDesde_ = 0;
 unsigned long ultimoReintento_ = 0;
 bool hayRed_ = false;
@@ -33,8 +35,13 @@ void alEvento(arduino_event_id_t evento, arduino_event_info_t info) {
       conectado_ = true;
       break;
     case ARDUINO_EVENT_WIFI_STA_DISCONNECTED: {
-      conectado_ = false;
       uint8_t m = info.wifi_sta_disconnected.reason;
+      // Un corte real (estaba conectada); los reintentos fallidos también llegan acá y no cuentan
+      if (conectado_) {
+        cortes_++;
+        motivoCorte_ = m;
+      }
+      conectado_ = false;
       ultimoMotivo_ = m;
       if (esFalloClave(m)) fallosClave_++;
       if (esSinRed(m)) fallosSinRed_++;
@@ -98,6 +105,9 @@ void actualizar() {
 }
 
 bool conectado() { return conectado_ && WiFi.status() == WL_CONNECTED; }
+
+uint32_t cortes() { return cortes_; }
+uint8_t motivoUltimoCorte() { return motivoCorte_; }
 
 unsigned long caidoHace() {
   if (conectado() || !hayRed_ || !caidoDesde_) return 0;

@@ -4,7 +4,7 @@
 // Protocolo: docs/protocolo.md
 // =====================================================================
 
-#define FW_VERSION "2.1.0"
+#define FW_VERSION "2.2.0"
 
 // ---------------------------------------------------------------------
 // Pines y ajustes de cada placa. Un solo firmware para las dos: se elige solo según la placa
@@ -22,9 +22,9 @@
 #define CPU_MHZ_NORMAL 160   // el máximo del C3
 // Muchas SuperMini tienen la antena mal diseñada y no conectan al WiFi a potencia máxima
 #define WIFI_POTENCIA WIFI_POWER_8_5dBm
-// Pila directo al pin 5V: su regulador necesita poco margen (A CONFIRMAR con el monitor: si se apaga con
-// más de ~10 %, subilo)
-#define BATERIA_MV_VACIA 3500
+// Pila directo al pin 5V: su regulador necesita poco margen y el C3 anda hasta ~3,0 V. Con 3500 marcaba 0 %
+// y seguía andando 2 h (nov 2026): 3300 se acerca al apagado real. Ajuste fino con el historial de batería.
+#define BATERIA_MV_VACIA 3300
 #else
 // ESP32 clásico (DevKit de 30/38 pines, "ESP32 Dev Module")
 #define PLACA_NOMBRE "ESP32"
@@ -58,12 +58,16 @@
 #define BATERIA_SALTO_CARGA_MV 100       // subida de tensión que indica que enchufaron el cargador
 #define BATERIA_CAIDA_DESENCHUFE_MV 80   // caída desde el máximo de la carga que indica que lo desenchufaron
 #define BATERIA_CARGA_PCT_MIN 0.55f      // % por minuto cargando (TP4056 a 1 A con una 18650 de ~2500 mAh: ~3 h)
-#define BATERIA_MV_CARGA_COMPLETA 4170   // en carga, a esta tensión la pila ya está casi llena (fase final)
-#define BATERIA_LLENA_TRAS_MS (20UL * 60UL * 1000UL)  // tanto tiempo en la fase final = 100 % (cargada)
+// En carga, a esta tensión empieza la fase final (el TP4056 mantiene 4,2 V y la corriente va bajando).
+// OJO: al llegar acá la pila tiene ~75-85 %, no está llena: antes se marcaba "Cargada" a los 20 min y al
+// desenchufar bajaba a ~82 % y duraba la mitad. La fase final de un TP4056 a 1 A dura ~1 h - 1 h 30.
+#define BATERIA_MV_CARGA_COMPLETA 4170
+#define BATERIA_LLENA_TRAS_MS (90UL * 60UL * 1000UL)  // tanto tiempo en la fase final = 100 % (cargada de verdad)
+#define BATERIA_PCT_FASE_FINAL 85        // al entrar a la fase final el % no pasa de acá hasta que termine
 #define BATERIA_REAJUSTE_MS (5UL * 60UL * 1000UL)     // tras desenchufar, se espera esto y se toma el % real
 // Opcional: pata CHRG del TP4056 (luz roja) a este pin -> detección de carga exacta (LOW = cargando).
 // #define BATERIA_PIN_CARGA 4
-#define BATERIA_MIN_MV 3000        // por debajo: no hay batería (o está agotada y la placa ya se apaga)
+#define BATERIA_MIN_MV 2800        // por debajo: no hay batería (con 3000 dejaba de informar antes de apagarse)
 #define BATERIA_MAX_MV 4400        // por encima: no es una 18650 (pin al aire o mal conectado)
 #define BATERIA_RUIDO_MAX_MV 300   // dispersión máxima de las muestras para considerarla una batería real
 
@@ -76,7 +80,9 @@
 // ---------------------------------------------------------------------
 // Tiempos (ms)
 // ---------------------------------------------------------------------
-#define ANTIRREBOTE_MS 50UL
+// La puerta tiene que quedar quieta este tiempo para contar: con 50 ms, una puerta que se mueve despacio
+// cerca del imán generaba 6 eventos en un segundo. 250 ms sigue detectando una apertura rápida.
+#define ANTIRREBOTE_MS 250UL
 #define TELEMETRIA_MS 60000UL
 
 // Monitor serial por internet (panel del admin): ver consola.h
@@ -90,7 +96,9 @@
 #define PROVISION_INTENTOS 3          // si no llega la respuesta del servidor, se repite el canje
 #define PROVISION_ESPERA_MS 2000UL
 #define MODO_CONFIG_MS (10UL * 60UL * 1000UL)      // ventana BLE al apretar BOOT o por comando
-#define WIFI_CAIDO_ABRE_BLE_MS (5UL * 60UL * 1000UL) // WiFi caído este tiempo -> abre BLE (cambio de router)
+// WiFi caído este tiempo -> abre BLE (¿cambiaron el router?). Con 5 min se abría en cortes comunes del
+// router y el Bluetooth le saca tiempo de radio al WiFi justo cuando intenta reconectar.
+#define WIFI_CAIDO_ABRE_BLE_MS (20UL * 60UL * 1000UL)
 #define BOTON_CONFIG_MS 5000UL
 #define BOTON_RESET_MS 15000UL
 #define WATCHDOG_MS 30000UL
@@ -100,6 +108,10 @@
 // Hibernación con la alarma desarmada (ver energia.h)
 // (CPU_MHZ_NORMAL depende de la placa: arriba)
 #define CPU_MHZ_AHORRO 80
+// En ahorro el WiFi duerme al máximo (gasta menos), pero con algunos routers se corta. Si se corta esta
+// cantidad de veces en esta ventana, la placa pasa sola al ahorro normal del WiFi hasta que se reinicie.
+#define AHORRO_CORTES_MAX 2
+#define AHORRO_CORTES_VENTANA_MS (60UL * 60UL * 1000UL)
 
 #define COLA_MAX_EVENTOS 32
 #define ZONA_HORARIA "<-03>3"                       // Argentina / Uruguay (UTC-3)

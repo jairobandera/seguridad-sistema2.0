@@ -12,7 +12,7 @@ El mismo firmware sirve para las dos placas: al compilar toma los pines y ajuste
 | Batería (divisor 100k/100k) | GPIO34 | GPIO3 |
 | Botón BOOT | GPIO0 | GPIO9 |
 | LED | GPIO2 | GPIO8 (se prende con LOW) |
-| 0 % de batería (pila directo al pin 5V) | 3800 mV | 3500 mV (a confirmar con el monitor) |
+| 0 % de batería (pila directo al pin 5V) | 3800 mV | 3300 mV (con 3500 marcaba 0 % y seguía andando ~2 h) |
 
 En la C3 el WiFi va a 8,5 dBm: muchas SuperMini no conectan a potencia máxima por la antena. Si la placa no
 aparece para subir el programa: mantené apretado **BOOT**, enchufala y soltalo.
@@ -105,7 +105,9 @@ de 9 % a 88 %). Ahora la placa:
 - detecta ese salto y pasa a **"Cargando"** (la app muestra el rayito);
 - **sube el % de a poco** desde el que tenía (≈0,55 % por minuto: unas 3 h de 0 a 100 con un TP4056 de 1 A y una
   18650 de ~2500 mAh; se ajusta con `BATERIA_CARGA_PCT_MIN`);
-- marca **100 %** recién cuando la pila lleva 20 min en la fase final de la carga (≥ 4,17 V);
+- no pasa de **85 %** hasta que empieza la fase final de la carga (≥ 4,17 V): ahí la pila tiene ~75-85 %, no está llena;
+- en la fase final sube parejo hasta 99 % y marca **100 % · Cargada** recién a la **1 h 30** de empezada (antes eran
+  20 min: se desenchufaba con la pila al ~80 %, al desenchufar "bajaba" a 82 % y duraba la mitad que cargada afuera);
 - al desenchufar, a los 5 min toma el % real de la tensión, y **sin cargador el % solo baja**.
 
 Sin cable extra, la carga se detecta por la tensión: si la placa se reinicia con el cargador ya enchufado, ese rato
@@ -121,12 +123,30 @@ activá `#define BATERIA_PIN_CARGA` en `config.h` con ese pin.
 ## Hibernación (ahorro de energía con la alarma desarmada)
 Con la alarma **desarmada**, el servidor le manda a la placa el comando `ahorro` y la placa:
 - baja el procesador de 240 MHz a **80 MHz** (el mínimo con el que funciona el WiFi);
-- pone el WiFi en **ahorro máximo** (la radio duerme entre las señales del router);
+- pone el WiFi en **ahorro máximo** (la radio duerme entre las señales del router). Con algunos routers eso corta la
+  conexión: si se corta **2 veces en 1 hora**, la placa pasa sola al ahorro normal del WiFi hasta que se reinicie
+  (en el monitor: `[energia] 2 cortes en ahorro maximo: paso al ahorro normal del WiFi`);
 - apaga el destello de "todo OK" del LED.
 
 Sigue igual: el WiFi conectado, el sensor de la puerta (se ve abierta/cerrada en vivo), el MQTT y la batería.
 Al **armar**, vuelve a modo normal. Con el Bluetooth abierto (configurar/cambiar WiFi) no hiberna.
 En el Monitor Serie se ve `[energia] ahorro activado (CPU 80 MHz)` / `[energia] modo normal (CPU 240 MHz)`.
+
+El "sueño liviano" automático (que el procesador duerma entre vueltas del programa) no se puede activar: el core
+ESP32 de Arduino viene compilado sin `CONFIG_PM_ENABLE`. Lo que más gasta es el WiFi; para durar mucho más hace
+falta la conexión con TP4056 + MT3608 (abajo) o una pila más grande.
+
+## Diagnóstico de desconexiones (v2.2)
+La placa cuenta los cortes del WiFi (y el motivo que da el ESP32: 200 = no ve al router, 8 = se desconectó, 15 =
+clave/handshake, etc.) y los cortes con el servidor. Al reconectarse se los manda al servidor, que los guarda en el
+evento "Dispositivo conectado" junto con el motivo del último reinicio (`tension_baja` = pila agotada). En el
+monitor se ve `[diag] cortes WiFi 1 (motivo 200), cortes servidor 1, ahorro WiFi max`.
+
+Con el WiFi caído la placa abre el Bluetooth recién a los **20 min** (antes 5): en cortes comunes del router el
+Bluetooth le sacaba radio al WiFi justo cuando intentaba reconectar.
+
+La puerta tiene que quedar quieta **250 ms** para contar como abierta/cerrada (antes 50 ms: una puerta que se
+mueve despacio cerca del imán mandaba 6 eventos en un segundo).
 
 > Ahorro esperado: entre un 20 y un 35 % menos de consumo con la alarma desarmada (depende del router).
 > Medilo con un multímetro en serie con la batería para tener el número real de tu placa.

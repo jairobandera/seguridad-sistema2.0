@@ -10,6 +10,9 @@ void iniciar();
 void conectar(const String& ssid, const String& pass);
 void actualizar();
 bool conectado();
+// Diagnóstico: cortes del WiFi (estando conectada) desde que se prendió y motivo del último
+uint32_t cortes();
+uint8_t motivoUltimoCorte();
 // ms que lleva caído el WiFi (0 si está conectado o no hay red configurada)
 unsigned long caidoHace();
 

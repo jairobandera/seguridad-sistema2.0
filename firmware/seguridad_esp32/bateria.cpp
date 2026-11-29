@@ -22,6 +22,7 @@ bool cargando_ = false;
 float pctCarga_ = 0;
 int mvMaxCarga_ = 0;                 // tensión más alta durante la carga (si cae mucho: lo desenchufaron)
 unsigned long faseFinalDesde_ = 0;   // desde cuándo está en la fase final de la carga (0 = todavía no)
+float pctInicioFinal_ = 0;           // % que mostraba al entrar a la fase final
 unsigned long reajusteEn_ = 0;       // tras desenchufar: cuándo tomar el % real (0 = nada pendiente)
 unsigned long ultimaMedicion_ = 0;
 
@@ -173,12 +174,22 @@ Lectura medir() {
 
   if (cargando_) {
     if (mv > mvMaxCarga_) mvMaxCarga_ = mv;
-    float ritmo = BATERIA_CARGA_PCT_MIN;
-    if (mv >= BATERIA_MV_CARGA_COMPLETA) {
-      if (!faseFinalDesde_) faseFinalDesde_ = ahora | 1;
-      if (pctCarga_ < 80) ritmo *= 4;  // la pila tenía más carga de la estimada: se pone al día sin saltar
+    if (mv >= BATERIA_MV_CARGA_COMPLETA && !faseFinalDesde_) {
+      // Empieza la fase final: la pila tiene ~75-85 %. De acá a "Cargada" falta ~1 h 30
+      faseFinalDesde_ = ahora | 1;
+      pctInicioFinal_ = pctCarga_;
     }
-    pctCarga_ += minutos * ritmo;
+    if (!faseFinalDesde_) {
+      // Fase de corriente constante: sube de a poco y no pasa del % típico del inicio de la fase final
+      pctCarga_ += minutos * BATERIA_CARGA_PCT_MIN;
+      if (pctCarga_ > BATERIA_PCT_FASE_FINAL) pctCarga_ = BATERIA_PCT_FASE_FINAL;
+    } else {
+      // Fase final: sube parejo hasta 99 % en el tiempo que tarda en terminar (nunca baja)
+      float avance = static_cast<float>(ahora - faseFinalDesde_) / BATERIA_LLENA_TRAS_MS;
+      if (avance > 1) avance = 1;
+      float objetivo = pctInicioFinal_ + (99 - pctInicioFinal_) * avance;
+      if (objetivo > pctCarga_) pctCarga_ = objetivo;
+    }
     bool llena = faseFinalDesde_ && ahora - faseFinalDesde_ >= BATERIA_LLENA_TRAS_MS;
     // Como en un celular: 100 % recién cuando terminó de cargar
     if (llena) pctCarga_ = 100;
