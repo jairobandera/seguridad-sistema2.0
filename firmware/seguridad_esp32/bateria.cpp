@@ -1,5 +1,6 @@
 #include "bateria.h"
 #include "config.h"
+#include <Preferences.h>
 
 namespace {
 // Curva de descarga típica de una celda Li-ion (mV en reposo -> %)
@@ -23,6 +24,15 @@ float pctCarga_ = 0;
 int mvMaxCarga_ = 0;                 // tensión más alta durante la carga (si cae mucho: lo desenchufaron)
 unsigned long faseFinalDesde_ = 0;   // desde cuándo está en la fase final de la carga (0 = todavía no)
 float pctInicioFinal_ = 0;           // % que mostraba al entrar a la fase final
+unsigned long cargaSupuestaDesde_ = 0;  // la carga se supuso al arrancar (ver arrancoCargando)
+
+// Último % guardado en la memoria (para cuando arranca con el cargador ya enchufado)
+Preferences prefs_;
+int pctGuardado_ = -1;
+unsigned long ultimoGuardado_ = 0;
+
+// Marca de tiempo != 0 (0 significa "sin marca"). Solo cambia el caso de millis() == 0.
+unsigned long marcaDeTiempo(unsigned long t) { return t ? t : 1; }
 unsigned long reajusteEn_ = 0;       // tras desenchufar: cuándo tomar el % real (0 = nada pendiente)
 unsigned long ultimaMedicion_ = 0;
 
@@ -93,9 +103,42 @@ bool detectarCarga(int mv) {
     for (int i = 0; i < nRecientes_; i++) base = recientes_[i] < base ? recientes_[i] : base;
     return pctReportado_ >= 0 && mv - base >= BATERIA_SALTO_CARGA_MV;
   }
-  // Cargando la tensión sube o se mantiene: si cae mucho desde el máximo, lo desenchufaron
-  return mvMaxCarga_ - mv < BATERIA_CAIDA_DESENCHUFE_MV;
+  // Cargando la tensión sube o se mantiene: si cae mucho desde el máximo, lo desenchufaron.
+  // Si la carga se supuso al arrancar, al principio se exige menos caída: una pila cargada afuera
+  // (sin cargador) baja de tensión sola en los primeros minutos.
+  int caida = BATERIA_CAIDA_DESENCHUFE_MV;
+  if (cargaSupuestaDesde_) {
+    if (millis() - cargaSupuestaDesde_ < BATERIA_CARGA_SUPUESTA_MS) caida = BATERIA_CAIDA_SUPUESTA_MV;
+    else cargaSupuestaDesde_ = 0;
+  }
+  return mvMaxCarga_ - mv < caida;
 #endif
+}
+
+// ¿Arrancó con el cargador enchufado? (al quedarse sin pila y enchufarlo, o al subirle el programa).
+// Sin la pata CHRG no se puede saber directo, pero la pila no gana carga sola: si al arrancar la tensión
+// da bastante más % que el último guardado antes de apagarse, la están cargando. Se sigue desde ese %.
+bool arrancoCargando(int mv, unsigned long ahora) {
+#ifdef BATERIA_PIN_CARGA
+  (void)mv;
+  (void)ahora;
+  return false;  // con la pata CHRG la carga se detecta exacta
+#else
+  if (pctReportado_ >= 0 || cargando_ || pctGuardado_ < 0) return false;
+  if (porcentaje(mv) < pctGuardado_ + BATERIA_SALTO_ARRANQUE_PCT) return false;
+  pctReportado_ = pctGuardado_;
+  cargaSupuestaDesde_ = marcaDeTiempo(ahora);
+  return true;
+#endif
+}
+
+// Guarda el % en la memoria (sobrevive a que se apague): cuando cambia, como mucho cada 10 min
+void guardarPct(unsigned long ahora) {
+  if (pctReportado_ < 0 || pctReportado_ == pctGuardado_) return;
+  if (ultimoGuardado_ && ahora - ultimoGuardado_ < BATERIA_GUARDAR_CADA_MS) return;
+  prefs_.putInt("pct", pctReportado_);
+  pctGuardado_ = pctReportado_;
+  ultimoGuardado_ = marcaDeTiempo(ahora);
 }
 
 void recordar(int mv) {
@@ -112,6 +155,8 @@ void iniciar() {
 #ifdef BATERIA_PIN_CARGA
   pinMode(BATERIA_PIN_CARGA, INPUT_PULLUP);  // CHRG del TP4056 es de colector abierto
 #endif
+  prefs_.begin("bateria", false);
+  pctGuardado_ = prefs_.getInt("pct", -1);
 }
 
 static void tomarMuestra() {
@@ -156,7 +201,11 @@ Lectura medir() {
   ultimaMedicion_ = ahora;
 
   bool antes = cargando_;
-  cargando_ = detectarCarga(mv);
+  if (arrancoCargando(mv, ahora)) {
+    cargando_ = true;  // pctReportado_ ya tiene el % guardado: la carga sigue desde ahí
+  } else {
+    cargando_ = detectarCarga(mv);
+  }
   recordar(mv);
 
   if (cargando_ && !antes) {
@@ -169,14 +218,17 @@ Lectura medir() {
     // Recién desenchufado: la tensión tarda unos minutos en asentarse; después se toma el % real
     mvSuave_ = mv;
     bajasSeguidas_ = 0;
-    reajusteEn_ = (ahora + BATERIA_REAJUSTE_MS) | 1;
+    reajusteEn_ = marcaDeTiempo(ahora + BATERIA_REAJUSTE_MS);
+    cargaSupuestaDesde_ = 0;
   }
 
   if (cargando_) {
     if (mv > mvMaxCarga_) mvMaxCarga_ = mv;
     if (mv >= BATERIA_MV_CARGA_COMPLETA && !faseFinalDesde_) {
       // Empieza la fase final: la pila tiene ~75-85 %. De acá a "Cargada" falta ~1 h 30
-      faseFinalDesde_ = ahora | 1;
+      // OJO: nunca "ahora | 1" (puede quedar 1 ms en el futuro: la resta da negativa, en unsigned es enorme
+      // y marcaba "Cargada" al instante; así saltó de 8 % a 99 % en nov 2026)
+      faseFinalDesde_ = marcaDeTiempo(ahora);
       pctInicioFinal_ = pctCarga_;
     }
     if (!faseFinalDesde_) {
@@ -217,6 +269,7 @@ Lectura medir() {
     }
     r.mv = static_cast<int>(mvSuave_);
   }
+  guardarPct(ahora);
   r.pct = pctReportado_;
   r.cargando = cargando_;
   return r;

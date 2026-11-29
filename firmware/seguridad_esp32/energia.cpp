@@ -47,7 +47,7 @@ bool enAhorro() { return aplicado_; }
 void avisarCorte() {
   if (psAplicado_ != WIFI_PS_MAX_MODEM || maxBloqueado_) return;
   unsigned long ahora = millis();
-  cortes_[iCorte_] = ahora | 1;
+  cortes_[iCorte_] = ahora ? ahora : 1;  // 0 = vacío (nunca "| 1": puede quedar en el futuro)
   iCorte_ = (iCorte_ + 1) % AHORRO_CORTES_MAX;
   // El más viejo de los últimos AHORRO_CORTES_MAX cortes, ¿está dentro de la ventana?
   unsigned long masViejo = cortes_[iCorte_];

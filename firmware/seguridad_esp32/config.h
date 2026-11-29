@@ -4,7 +4,7 @@
 // Protocolo: docs/protocolo.md
 // =====================================================================
 
-#define FW_VERSION "2.2.0"
+#define FW_VERSION "2.2.1"
 
 // ---------------------------------------------------------------------
 // Pines y ajustes de cada placa. Un solo firmware para las dos: se elige solo según la placa
@@ -64,6 +64,15 @@
 #define BATERIA_MV_CARGA_COMPLETA 4170
 #define BATERIA_LLENA_TRAS_MS (90UL * 60UL * 1000UL)  // tanto tiempo en la fase final = 100 % (cargada de verdad)
 #define BATERIA_PCT_FASE_FINAL 85        // al entrar a la fase final el % no pasa de acá hasta que termine
+// Arranque con el cargador ya enchufado (se quedó sin pila y la enchufaron, o al subirle el programa):
+// el último % se guarda en la memoria; si al arrancar la tensión da este % más que lo guardado, la están
+// cargando y sigue desde lo guardado (si no, marcaría ~99 % por la tensión del cargador)
+#define BATERIA_SALTO_ARRANQUE_PCT 15
+#define BATERIA_GUARDAR_CADA_MS (10UL * 60UL * 1000UL)  // el % se guarda en la memoria como mucho cada 10 min
+// En esa carga "supuesta", los primeros 30 min alcanza con que caiga esto para darse cuenta de que no
+// estaba enchufada (ej. una pila cargada afuera: baja sola unos mV en los primeros minutos)
+#define BATERIA_CARGA_SUPUESTA_MS (30UL * 60UL * 1000UL)
+#define BATERIA_CAIDA_SUPUESTA_MV 40
 #define BATERIA_REAJUSTE_MS (5UL * 60UL * 1000UL)     // tras desenchufar, se espera esto y se toma el % real
 // Opcional: pata CHRG del TP4056 (luz roja) a este pin -> detección de carga exacta (LOW = cargando).
 // #define BATERIA_PIN_CARGA 4
