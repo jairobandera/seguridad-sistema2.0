@@ -25,6 +25,7 @@ int mvMaxCarga_ = 0;                 // tensión más alta durante la carga (si 
 unsigned long faseFinalDesde_ = 0;   // desde cuándo está en la fase final de la carga (0 = todavía no)
 float pctInicioFinal_ = 0;           // % que mostraba al entrar a la fase final
 unsigned long cargaSupuestaDesde_ = 0;  // la carga se supuso al arrancar (ver arrancoCargando)
+bool llenaEnchufada_ = false;        // terminó de cargar y el cargador sigue enchufado: "100 % Cargada" fijo
 
 // Último % guardado en la memoria (para cuando arranca con el cargador ya enchufado)
 Preferences prefs_;
@@ -86,6 +87,7 @@ void olvidarBateria() {
   pctReportado_ = -1;
   bajasSeguidas_ = 0;
   cargando_ = false;
+  llenaEnchufada_ = false;
   reajusteEn_ = 0;
   nRecientes_ = 0;
   ultimaMedicion_ = 0;
@@ -94,9 +96,29 @@ void olvidarBateria() {
 // ¿Está enchufado el cargador? Con la pata CHRG del TP4056 es exacto; si no, se deduce de la tensión.
 bool detectarCarga(int mv) {
 #ifdef BATERIA_PIN_CARGA
+  bool cargandoPin = digitalRead(BATERIA_PIN_CARGA) == LOW;
+#ifdef BATERIA_PIN_LLENA
+  // Con las dos patas el cargador dice todo: cargando, llena y enchufada, o sin cargador
   (void)mv;
-  return digitalRead(BATERIA_PIN_CARGA) == LOW;
+  llenaEnchufada_ = digitalRead(BATERIA_PIN_LLENA) == LOW;
+  return cargandoPin || llenaEnchufada_;
 #else
+  // Solo CHRG: apagada puede ser "terminó de cargar" o "lo desenchufaron". Si se apagó con la pila arriba de
+  // todo, terminó; y sigue enchufado mientras no baje de donde el TP4056 la volvería a cargar
+  if (cargandoPin) return true;
+  if (cargando_ && !llenaEnchufada_ && mv >= BATERIA_MV_CARGA_COMPLETA) llenaEnchufada_ = true;
+  if (llenaEnchufada_ && mv >= BATERIA_MV_RECARGA) return true;
+  llenaEnchufada_ = false;
+  return false;
+#endif
+#else
+  if (llenaEnchufada_) {
+    // Llena y enchufada: el cargador descansa y recarga solo; la tensión baja y sube, pero sigue enchufado
+    // mientras no caiga por debajo de donde el TP4056 la habría vuelto a cargar
+    if (mv >= BATERIA_MV_RECARGA) return true;
+    llenaEnchufada_ = false;
+    return false;
+  }
   if (!cargando_) {
     // Sin cargador la tensión solo baja (o se recupera unos pocos mV): un salto grande es el cargador
     int base = mv;
@@ -154,6 +176,9 @@ void iniciar() {
   analogSetPinAttenuation(BATERIA_PIN, ADC_11db);  // rango completo (hasta ~3.1 V en el pin)
 #ifdef BATERIA_PIN_CARGA
   pinMode(BATERIA_PIN_CARGA, INPUT_PULLUP);  // CHRG del TP4056 es de colector abierto
+#endif
+#ifdef BATERIA_PIN_LLENA
+  pinMode(BATERIA_PIN_LLENA, INPUT_PULLUP);  // STDBY también es de colector abierto
 #endif
   prefs_.begin("bateria", false);
   pctGuardado_ = prefs_.getInt("pct", -1);
@@ -243,8 +268,11 @@ Lectura medir() {
       if (objetivo > pctCarga_) pctCarga_ = objetivo;
     }
     bool llena = faseFinalDesde_ && ahora - faseFinalDesde_ >= BATERIA_LLENA_TRAS_MS;
-    // Como en un celular: 100 % recién cuando terminó de cargar
-    if (llena) pctCarga_ = 100;
+#ifndef BATERIA_PIN_LLENA
+    if (llena) llenaEnchufada_ = true;  // con la pata STDBY lo dice el cargador (detectarCarga)
+#endif
+    // Como en un celular: 100 % recién cuando terminó de cargar, y queda en 100 mientras siga enchufado
+    if (llena || llenaEnchufada_) pctCarga_ = 100;
     else if (pctCarga_ > 99) pctCarga_ = 99;
     pctReportado_ = static_cast<int>(pctCarga_);
     r.mv = mv;
@@ -254,14 +282,17 @@ Lectura medir() {
     if (pctReportado_ < 0) {
       pctReportado_ = pct;
     } else if (reajusteEn_) {
+      // Tras desenchufar, a los minutos se toma el % real: si es más, se sube de una; si es menos, baja de a
+      // poco (como un celular, nunca salta para abajo)
       if ((long)(ahora - reajusteEn_) >= 0) {
-        pctReportado_ = pct;
+        if (pct > pctReportado_) pctReportado_ = pct;
         reajusteEn_ = 0;
       }
     } else if (pct < pctReportado_) {
-      // Sin cargador el % solo baja, y recién si se confirma dos veces (no por un bajón de un instante)
+      // Sin cargador el % solo baja, de a 1 punto y recién si se confirma dos veces (no por un bajón de un
+      // instante ni de golpe, por ejemplo de 100 a 92 al desenchufarla llena)
       if (++bajasSeguidas_ >= 2) {
-        pctReportado_ = pct;
+        pctReportado_--;
         bajasSeguidas_ = 0;
       }
     } else {

@@ -108,11 +108,20 @@ de 9 % a 88 %). Ahora la placa:
 - no pasa de **85 %** hasta que empieza la fase final de la carga (≥ 4,17 V): ahí la pila tiene ~75-85 %, no está llena;
 - en la fase final sube parejo hasta 99 % y marca **100 % · Cargada** recién a la **1 h 30** de empezada (antes eran
   20 min: se desenchufaba con la pila al ~80 %, al desenchufar "bajaba" a 82 % y duraba la mitad que cargada afuera);
-- al desenchufar, a los 5 min toma el % real de la tensión, y **sin cargador el % solo baja**.
+- al desenchufar, a los 5 min toma el % real de la tensión, y **sin cargador el % solo baja, de a 1 punto** (nunca
+  salta para abajo).
 
-Sin cable extra, la carga se detecta por la tensión: si la placa se reinicia con el cargador ya enchufado, ese rato
-el % sale de la tensión. Para que sea exacta, soldá la pata **CHRG** del TP4056 (la de la luz roja) a un pin libre y
-activá `#define BATERIA_PIN_CARGA` en `config.h` con ese pin.
+**Cargador enchufado para siempre:** es seguro (el TP4056 corta a 4,2 V y el DW01 protege la pila) y para una alarma
+es lo ideal: si se corta la luz, la pila arranca llena. Al llenarse, el TP4056 descansa (la placa consume de la pila)
+y vuelve a cargar solo cuando baja a ~4,05 V. La placa lo sabe y muestra **100 % · Cargada fijo**; recién si la pila
+baja de 4,02 V (`BATERIA_MV_RECARGA`) entiende que lo desenchufaron.
+
+Sin cables extra, la carga se detecta por la tensión: si la placa se reinicia con el cargador ya enchufado, ese rato
+el % sale de la tensión, y si desenchufás la pila llena tarda en darse cuenta (sigue diciendo "Cargada" hasta que
+baja de 4,02 V). Para que sea **exacto**, soldá con un cable cada una dos patas del chip TP4056 a pines libres y
+activalas en `config.h`:
+- **CHRG** (la de la luz roja: LOW = cargando) → `#define BATERIA_PIN_CARGA` con ese pin;
+- **STDBY** (la de la luz azul: LOW = llena con el cargador enchufado) → `#define BATERIA_PIN_LLENA` con ese pin.
 
 **Calibrar con el multímetro** (opcional): con la placa funcionando, medí la batería (B+ y B−) y compará con la línea
 `[bateria] XXXX mV` del Monitor Serie. En `config.h`:

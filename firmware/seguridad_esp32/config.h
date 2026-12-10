@@ -74,8 +74,15 @@
 #define BATERIA_CARGA_SUPUESTA_MS (30UL * 60UL * 1000UL)
 #define BATERIA_CAIDA_SUPUESTA_MV 40
 #define BATERIA_REAJUSTE_MS (5UL * 60UL * 1000UL)     // tras desenchufar, se espera esto y se toma el % real
-// Opcional: pata CHRG del TP4056 (luz roja) a este pin -> detección de carga exacta (LOW = cargando).
+// Cargador enchufado para siempre: al llenarse el TP4056 descansa (la placa consume de la pila) y vuelve a
+// cargar cuando baja a ~4,05 V. Mientras siga por encima de esto se sigue mostrando "100 % Cargada"; si baja
+// de acá es que lo desenchufaron (si estuviera enchufado, el TP4056 ya la habría vuelto a cargar).
+#define BATERIA_MV_RECARGA 4020
+// Opcional (exacto): patas del chip TP4056 a pines libres de la placa, con un cable cada una.
+//   CHRG (luz roja):  LOW = cargando
+//   STDBY (luz azul): LOW = llena con el cargador enchufado (sin ninguna de las dos: sin cargador)
 // #define BATERIA_PIN_CARGA 4
+// #define BATERIA_PIN_LLENA 5
 #define BATERIA_MIN_MV 2800        // por debajo: no hay batería (con 3000 dejaba de informar antes de apagarse)
 #define BATERIA_MAX_MV 4400        // por encima: no es una 18650 (pin al aire o mal conectado)
 #define BATERIA_RUIDO_MAX_MV 300   // dispersión máxima de las muestras para considerarla una batería real
