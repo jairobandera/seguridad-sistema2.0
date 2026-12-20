@@ -13,6 +13,7 @@ import { contactosRouter } from "./modules/contactos/contactos.routes";
 import { dispositivosRouter } from "./modules/dispositivos/dispositivos.routes";
 import { guardiaRouter } from "./modules/guardia/guardia.routes";
 import { adminRouter } from "./modules/admin/admin.routes";
+import { camarasRouter } from "./modules/camaras/camaras.routes";
 
 export function crearApp() {
   const app = express();
@@ -72,6 +73,7 @@ export function crearApp() {
   app.use("/api", meRouter);
   app.use("/api/casas", casasRouter);
   app.use("/api/contactos", requerirRol("CLIENTE"), contactosRouter);
+  app.use("/api/camaras", camarasRouter);
   app.use("/api/guardia", guardiaRouter);
   app.use("/api/admin", adminRouter);
 

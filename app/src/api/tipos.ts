@@ -246,3 +246,45 @@ export interface EstadoSistema {
   version: string;
   uptimeSeg: number;
 }
+
+// Cámaras IP
+export type CodigoMarca = "ICSEE" | "HIKVISION" | "DAHUA" | "TAPO" | "ONVIF" | "RTSP";
+export type CalidadCamara = "ALTA" | "BAJA";
+
+/** Lo que ve el cliente (sin datos de conexión). */
+export interface Camara {
+  id: number;
+  casaId: number;
+  nombre: string;
+  marca: CodigoMarca;
+  tienePtz: boolean;
+  orden: number;
+  activa: boolean;
+}
+
+/** Panel admin: todo menos la contraseña. */
+export interface CamaraAdmin extends Camara {
+  ipLocal: string;
+  puertoRtsp: number;
+  puertoOnvif: number | null;
+  puertoRtspExterno: number | null;
+  puertoOnvifExterno: number | null;
+  usuario: string;
+  tienePassword: boolean;
+  rutaRtsp: string | null;
+  calidad: CalidadCamara;
+}
+
+export interface CamarasCasaAdmin {
+  ajustes: { id: number; direccionPublica: string | null; guardiaVeCamaras: boolean; ipPublicaPlaca: string | null };
+  /** go2rtc configurado en el servidor (sin eso no hay video, el giro igual anda) */
+  videoDisponible: boolean;
+  camaras: CamaraAdmin[];
+}
+
+export interface ResultadoPruebaCamara {
+  destino: { host: string; puertoRtsp: number; puertoOnvif: number | null; origen: "manual" | "placa" | "local" };
+  video: { ok: boolean; mensaje: string };
+  imagen: { ok: boolean; mensaje: string } | null;
+  control: { ok: boolean; mensaje: string; fabricante?: string | null; modelo?: string | null; ptz?: boolean } | null;
+}

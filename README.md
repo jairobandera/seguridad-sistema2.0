@@ -430,6 +430,8 @@ Cambios nativos (librerías con código nativo, permisos, ícono) necesitan comp
 - **Admin**: **Sistemas** (todos los barrios con su interruptor de guardia y las casas individuales), casas con paquete,
   barrio, dueño, familiares y retardo de entrada, usuarios con clave temporal (a los guardias se les eligen sus barrios),
   dispositivos y estado del sistema.
+- **Cámaras IP** (Testigo/ICSee y cualquiera con RTSP/ONVIF): video en vivo, girar, zoom y posiciones guardadas desde
+  la pestaña Cámaras. Las carga solo el admin; la guardia las ve si el admin lo habilita. Guía: `docs/GUIA_CAMARAS.md`.
 - **Varios dispositivos por casa** (puerta principal, trasera, ventanas...): cada uno con su nombre, que el dueño elige al agregarlo.
 
 ## Seguridad
@@ -437,5 +439,6 @@ Cambios nativos (librerías con código nativo, permisos, ícono) necesitan comp
 - Permisos por rol y por casa en cada endpoint (cubiertos por tests).
 - Cada placa tiene usuario y clave MQTT propios y solo puede usar sus topics.
 - La vinculación usa un código de un solo uso.
+- Cámaras: la app nunca recibe la IP ni la clave de la cámara (clave cifrada en la base); el video pasa por el backend con un pase de un solo uso y go2rtc queda interno.
 - Cambiar el WiFi de una placa vinculada requiere un token firmado por el servidor.
 - Bluetooth apagado salvo en modo configuración. Nunca se guarda ni se imprime la clave WiFi en el servidor.

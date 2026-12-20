@@ -1,0 +1,352 @@
+import { Camara } from "@prisma/client";
+import { prisma } from "../../core/prisma";
+import { logger } from "../../core/logger";
+import { descifrar, tokenAleatorio } from "../../core/cripto";
+import { HttpError, noEncontrado, prohibido } from "../../core/errores";
+import { UsuarioToken } from "../../core/auth/tokens";
+import { verificarAccesoCasa } from "../../core/auth/acceso";
+import { ClienteOnvif, ErrorOnvif } from "./onvif";
+import { armarUrlRtsp, Calidad, marcaDe } from "./marcas";
+import { fotoStream, go2rtcConfigurado, nombreStream, probarRtsp, registrarStream, borrarStream } from "./go2rtc";
+
+/** Lo mínimo para conectarse a una cámara (sirve también para probar una que todavía no se guardó). */
+export interface ConfigCamara {
+  id?: number;
+  marca: string;
+  ipLocal: string;
+  puertoRtsp: number;
+  puertoOnvif: number | null;
+  puertoRtspExterno: number | null;
+  puertoOnvifExterno: number | null;
+  usuario: string;
+  password: string;
+  rutaRtsp: string | null;
+  calidad: Calidad;
+}
+
+export function configDe(c: Camara): ConfigCamara {
+  let password = "";
+  if (c.passwordEnc) {
+    try {
+      password = descifrar(c.passwordEnc);
+    } catch {
+      logger.error({ camaraId: c.id }, "No se pudo descifrar la clave de la cámara (¿cambió DEVICE_SECRET_KEY?)");
+    }
+  }
+  return {
+    id: c.id,
+    marca: c.marca,
+    ipLocal: c.ipLocal,
+    puertoRtsp: c.puertoRtsp,
+    puertoOnvif: c.puertoOnvif,
+    puertoRtspExterno: c.puertoRtspExterno,
+    puertoOnvifExterno: c.puertoOnvifExterno,
+    usuario: c.usuario,
+    password,
+    rutaRtsp: c.rutaRtsp,
+    calidad: c.calidad === "BAJA" ? "BAJA" : "ALTA",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// A dónde conectarse
+// ---------------------------------------------------------------------------
+export type OrigenDireccion = "manual" | "placa" | "local";
+
+export interface DireccionCasa {
+  host: string;
+  origen: Exclude<OrigenDireccion, "local">;
+}
+
+/**
+ * Dirección pública de la casa: la que cargó el admin (DDNS o IP fija) o, si no hay, la IP desde la que se
+ * conectó la placa por última vez. null = no se conoce (se usa la IP local: servidor en la misma red).
+ */
+export async function direccionCasa(casaId: number): Promise<DireccionCasa | null> {
+  const casa = await prisma.casa.findUnique({ where: { id: casaId }, select: { direccionPublica: true } });
+  if (casa?.direccionPublica) return { host: casa.direccionPublica, origen: "manual" };
+  const placa = await prisma.dispositivo.findFirst({
+    where: { casaId, ipPublica: { not: null } },
+    orderBy: [{ online: "desc" }, { ultimaConexion: { sort: "desc", nulls: "last" } }],
+    select: { ipPublica: true },
+  });
+  return placa?.ipPublica ? { host: placa.ipPublica, origen: "placa" } : null;
+}
+
+export interface Destino {
+  host: string;
+  puertoRtsp: number;
+  puertoOnvif: number | null;
+  origen: OrigenDireccion;
+}
+
+/** Desde internet se usan los puertos abiertos en el router; en la misma red, los de la cámara. */
+export function destinoDe(c: ConfigCamara, dir: DireccionCasa | null): Destino {
+  if (!dir) return { host: c.ipLocal, puertoRtsp: c.puertoRtsp, puertoOnvif: c.puertoOnvif, origen: "local" };
+  return {
+    host: dir.host,
+    puertoRtsp: c.puertoRtspExterno ?? c.puertoRtsp,
+    puertoOnvif: c.puertoOnvif === null ? null : (c.puertoOnvifExterno ?? c.puertoOnvif),
+    origen: dir.origen,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// ONVIF: un cliente por cámara (guarda la hora y las direcciones de la cámara)
+// ---------------------------------------------------------------------------
+const clientes = new Map<number, { clave: string; cliente: ClienteOnvif }>();
+
+function clienteOnvif(c: ConfigCamara, d: Destino): ClienteOnvif {
+  if (d.puertoOnvif === null) throw new HttpError(400, "sin_onvif", "Esta cámara no tiene control de giro configurado");
+  const opciones = { host: d.host, puerto: d.puertoOnvif, usuario: c.usuario, password: c.password };
+  if (!c.id) return new ClienteOnvif(opciones);
+  const clave = JSON.stringify(opciones);
+  const previo = clientes.get(c.id);
+  if (previo?.clave === clave) return previo.cliente;
+  const cliente = new ClienteOnvif(opciones);
+  clientes.set(c.id, { clave, cliente });
+  return cliente;
+}
+
+/** Errores de ONVIF como errores de la API con un mensaje para la app. */
+export function errorHttpOnvif(err: unknown): unknown {
+  if (!(err instanceof ErrorOnvif)) return err;
+  const status = err.codigo === "sin_conexion" ? 504 : err.codigo === "sin_ptz" ? 400 : 502;
+  return new HttpError(status, `camara_${err.codigo}`, err.message);
+}
+
+async function conOnvif<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    throw errorHttpOnvif(err);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Video
+// ---------------------------------------------------------------------------
+const rutasOnvif = new Map<string, string>();
+
+/** Dirección RTSP con la que go2rtc trae el video. */
+export async function urlVideo(c: ConfigCamara, d: Destino): Promise<string> {
+  const m = marcaDe(c.marca);
+  let ruta = c.rutaRtsp;
+  if (!ruta && !m.ruta) {
+    // Marca sin ruta conocida: se la pedimos a la cámara por ONVIF (una vez)
+    const clave = `${c.id ?? "nueva"}|${d.host}|${d.puertoOnvif}|${c.calidad}|${c.usuario}`;
+    ruta = rutasOnvif.get(clave) ?? null;
+    if (!ruta) {
+      if (d.puertoOnvif === null) {
+        throw new HttpError(400, "sin_ruta", "Falta la ruta del video: escribila en la configuración de la cámara");
+      }
+      ruta = await conOnvif(() => clienteOnvif(c, d).direccionVideo(c.calidad === "BAJA" ? 1 : 0));
+      rutasOnvif.set(clave, ruta);
+    }
+  }
+  return armarUrlRtsp({ marca: c.marca, host: d.host, puerto: d.puertoRtsp, usuario: c.usuario, password: c.password, calidad: c.calidad, ruta });
+}
+
+/** Deja la cámara registrada en go2rtc con la dirección actual (si cambió la IP de la casa, se actualiza). */
+export async function asegurarStream(camara: Camara): Promise<string> {
+  const c = configDe(camara);
+  const d = destinoDe(c, await direccionCasa(camara.casaId));
+  const nombre = nombreStream(camara.id);
+  await registrarStream(nombre, await urlVideo(c, d));
+  return nombre;
+}
+
+const fotos = new Map<number, { datos: Buffer; en: number }>();
+const fotosEnCurso = new Map<number, Promise<Buffer>>();
+const FOTO_VIGENCIA_MS = 15_000;
+
+/** Foto actual (para la lista). Se guarda 15 s para no pedirle una a la cámara por cada persona. */
+export async function fotoCamara(camara: Camara): Promise<Buffer> {
+  const guardada = fotos.get(camara.id);
+  if (guardada && Date.now() - guardada.en < FOTO_VIGENCIA_MS) return guardada.datos;
+  let enCurso = fotosEnCurso.get(camara.id);
+  if (!enCurso) {
+    enCurso = (async () => {
+      const datos = await fotoStream(await asegurarStream(camara));
+      fotos.set(camara.id, { datos, en: Date.now() });
+      return datos;
+    })().finally(() => fotosEnCurso.delete(camara.id));
+    fotosEnCurso.set(camara.id, enCurso);
+  }
+  return enCurso;
+}
+
+/** Al cambiar o borrar una cámara: se olvida todo lo guardado de ella. */
+export async function olvidarCamara(camaraId: number, borrarDeGo2rtc = false) {
+  clientes.delete(camaraId);
+  fotos.delete(camaraId);
+  for (const k of rutasOnvif.keys()) if (k.startsWith(`${camaraId}|`)) rutasOnvif.delete(k);
+  if (borrarDeGo2rtc) await borrarStream(nombreStream(camaraId));
+}
+
+// ---------------------------------------------------------------------------
+// Permisos
+// ---------------------------------------------------------------------------
+/**
+ * Ven las cámaras: el admin, los miembros de la casa y la guardia de su barrio solo si el admin lo habilitó.
+ * Una cámara de otra casa "no existe".
+ */
+export async function verificarAccesoCamaras(u: UsuarioToken, casaId: number, guardiaVe?: boolean) {
+  await verificarAccesoCasa(u, casaId);
+  if (u.rol !== "GUARDIA") return;
+  const habilitado =
+    guardiaVe ?? (await prisma.casa.findUnique({ where: { id: casaId }, select: { guardiaVeCamaras: true } }))?.guardiaVeCamaras;
+  if (!habilitado) throw prohibido("El administrador no habilitó las cámaras de esta casa para la guardia");
+}
+
+export async function camaraVisible(u: UsuarioToken, camaraId: number): Promise<Camara> {
+  const camara = await prisma.camara.findUnique({ where: { id: camaraId }, include: { casa: { select: { guardiaVeCamaras: true } } } });
+  if (!camara || (!camara.activa && u.rol !== "ADMIN")) throw noEncontrado("Cámara no encontrada");
+  try {
+    await verificarAccesoCamaras(u, camara.casaId, camara.casa.guardiaVeCamaras);
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 404) throw noEncontrado("Cámara no encontrada");
+    throw err;
+  }
+  const { casa: _casa, ...resto } = camara;
+  return resto;
+}
+
+// ---------------------------------------------------------------------------
+// Pases para ver el video: duran 60 s y sirven una sola vez (la app abre el WebSocket con él)
+// ---------------------------------------------------------------------------
+const PASE_SEG = 60;
+const pases = new Map<string, { camaraId: number; usuarioId: number; vence: number }>();
+
+export function crearPase(camaraId: number, usuarioId: number): { pase: string; venceEn: string } {
+  const ahora = Date.now();
+  for (const [k, v] of pases) if (v.vence < ahora) pases.delete(k);
+  const pase = tokenAleatorio(24);
+  const vence = ahora + PASE_SEG * 1000;
+  pases.set(pase, { camaraId, usuarioId, vence });
+  return { pase, venceEn: new Date(vence).toISOString() };
+}
+
+export function usarPase(pase: string): { camaraId: number; usuarioId: number } | null {
+  const p = pases.get(pase);
+  pases.delete(pase);
+  if (!p || p.vence < Date.now()) return null;
+  return { camaraId: p.camaraId, usuarioId: p.usuarioId };
+}
+
+// ---------------------------------------------------------------------------
+// Giro y zoom
+// ---------------------------------------------------------------------------
+export type AccionPtz =
+  | { accion: "mover"; x: number; y: number; zoom: number }
+  | { accion: "detener" }
+  | { accion: "ir"; posicion: number }
+  | { accion: "guardar"; posicion: number };
+
+// Freno de seguridad: la app repite "mover" cada ~1 s mientras se mantiene apretado. Si deja de llegar
+// (se cortó internet o se cerró la app), la cámara se frena sola.
+const FRENO_MS = 2500;
+const frenos = new Map<number, NodeJS.Timeout>();
+
+const nombrePosicion = (n: number) => `GuardiEl ${n}`;
+
+export async function controlarCamara(camara: Camara, a: AccionPtz): Promise<void> {
+  if (!camara.tienePtz) throw new HttpError(400, "sin_ptz", "Esta cámara no se puede girar");
+  const c = configDe(camara);
+  const cliente = clienteOnvif(c, destinoDe(c, await direccionCasa(camara.casaId)));
+  const frenoPrevio = frenos.get(camara.id);
+  if (frenoPrevio) clearTimeout(frenoPrevio);
+  frenos.delete(camara.id);
+
+  await conOnvif(async () => {
+    switch (a.accion) {
+      case "mover": {
+        await cliente.mover(a.x, a.y, a.zoom, 2);
+        frenos.set(
+          camara.id,
+          setTimeout(() => {
+            frenos.delete(camara.id);
+            cliente.detener().catch((err) => logger.warn({ err: String(err), camaraId: camara.id }, "Cámara: no se pudo frenar"));
+          }, FRENO_MS),
+        );
+        return;
+      }
+      case "detener":
+        return cliente.detener();
+      case "ir": {
+        const p = (await cliente.presets()).find((x) => x.nombre === nombrePosicion(a.posicion));
+        if (!p) throw new HttpError(404, "sin_posicion", `La posición ${a.posicion} todavía no está guardada`);
+        return cliente.irAPreset(p.token);
+      }
+      case "guardar": {
+        const p = (await cliente.presets()).find((x) => x.nombre === nombrePosicion(a.posicion));
+        await cliente.guardarPreset(nombrePosicion(a.posicion), p?.token);
+        return;
+      }
+    }
+  });
+}
+
+/** Posiciones guardadas (1 a 8) de una cámara. */
+export async function posicionesGuardadas(camara: Camara): Promise<number[]> {
+  if (!camara.tienePtz) return [];
+  const c = configDe(camara);
+  const cliente = clienteOnvif(c, destinoDe(c, await direccionCasa(camara.casaId)));
+  const presets = await conOnvif(() => cliente.presets());
+  return presets
+    .map((p) => /^GuardiEl (\d)$/.exec(p.nombre ?? "")?.[1])
+    .filter((n): n is string => !!n)
+    .map(Number)
+    .sort((a, b) => a - b);
+}
+
+// ---------------------------------------------------------------------------
+// Probar conexión (panel admin)
+// ---------------------------------------------------------------------------
+export interface ResultadoPrueba {
+  destino: Destino;
+  video: { ok: boolean; mensaje: string };
+  imagen: { ok: boolean; mensaje: string } | null;
+  control: { ok: boolean; mensaje: string; fabricante?: string | null; modelo?: string | null; ptz?: boolean } | null;
+}
+
+export async function probarCamara(c: ConfigCamara, casaId: number): Promise<ResultadoPrueba> {
+  const d = destinoDe(c, await direccionCasa(casaId));
+
+  const [video, control] = await Promise.all([
+    probarRtsp(d.host, d.puertoRtsp),
+    d.puertoOnvif === null
+      ? Promise.resolve(null)
+      : new ClienteOnvif({ host: d.host, puerto: d.puertoOnvif, usuario: c.usuario, password: c.password })
+          .info()
+          .then((i) => ({
+            ok: true,
+            mensaje: i.ptz ? "Control conectado: la cámara gira" : "Control conectado (esta cámara no gira)",
+            ...i,
+          }))
+          .catch((err: unknown) => ({ ok: false, mensaje: err instanceof Error ? err.message : "Error con el control de la cámara" })),
+  ]);
+
+  // Con go2rtc se prueba de verdad: usuario, clave y que llegue una imagen
+  let imagen: ResultadoPrueba["imagen"] = null;
+  if (video.ok && go2rtcConfigurado()) {
+    const nombre = `prueba_${tokenAleatorio(6)}`;
+    try {
+      await registrarStream(nombre, await urlVideo({ ...c, id: undefined }, d), true);
+      await fotoStream(nombre, 15_000);
+      imagen = { ok: true, mensaje: "Llega imagen de la cámara" };
+    } catch (err) {
+      const e = errorHttpOnvif(err);
+      imagen = {
+        ok: false,
+        mensaje:
+          e instanceof HttpError && e.codigo !== "sin_imagen"
+            ? e.message
+            : "No llegó imagen: revisá el usuario y la contraseña (o la ruta del video)",
+      };
+    } finally {
+      await borrarStream(nombre);
+    }
+  }
+  return { destino: d, video, imagen, control };
+}

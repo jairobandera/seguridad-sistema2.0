@@ -7,6 +7,7 @@ import { config } from "../config";
 import { logger } from "../logger";
 import { prisma } from "../prisma";
 import { igualesSeguro, sha256 } from "../cripto";
+import { esIpv4Publica, ipDeConexion } from "../red";
 
 /**
  * Broker MQTT embebido (docs/protocolo.md §3).
@@ -61,6 +62,19 @@ function motivoDesconexion(c: Client): string {
   return "conexion_perdida";
 }
 
+/**
+ * IP pública de la casa (desde donde se conecta la placa). Las cámaras la usan para llegar por los
+ * puertos abiertos en el router, sin DDNS. Las IP privadas (placa en la misma red que el servidor) no se guardan.
+ */
+function guardarIpPublica(client: Client, deviceId: string) {
+  const conn = (client as unknown as { conn?: { remoteAddress?: string } }).conn;
+  const ip = ipDeConexion(client.req, conn?.remoteAddress);
+  if (!ip || !esIpv4Publica(ip)) return;
+  prisma.dispositivo
+    .updateMany({ where: { deviceId, OR: [{ ipPublica: null }, { ipPublica: { not: ip } }] }, data: { ipPublica: ip } })
+    .catch((err) => logger.warn({ err, deviceId }, "MQTT: no se pudo guardar la IP pública"));
+}
+
 export function crearBroker(): Aedes {
   broker = createBroker({
     heartbeatInterval: 60_000,
@@ -78,6 +92,7 @@ export function crearBroker(): Aedes {
         }
         (client as unknown as { deviceId: string }).deviceId = disp.deviceId;
         done(null, true);
+        guardarIpPublica(client, disp.deviceId);
       })().catch((err) => {
         logger.error({ err }, "MQTT: error autenticando");
         done(errorServidor(), false);

@@ -1,0 +1,276 @@
+import { Router } from "express";
+import { Camara } from "@prisma/client";
+import { z } from "zod";
+import { prisma } from "../../core/prisma";
+import { cifrar } from "../../core/cripto";
+import { HttpError, noEncontrado, prohibido } from "../../core/errores";
+import { leerId } from "../../core/validar";
+import { requerirRol, usuarioDe } from "../../core/auth/middleware";
+import { CODIGOS_MARCA, marcaDe } from "./marcas";
+import { go2rtcConfigurado } from "./go2rtc";
+import {
+  asegurarStream,
+  camaraVisible,
+  configDe,
+  controlarCamara,
+  crearPase,
+  fotoCamara,
+  olvidarCamara,
+  posicionesGuardadas,
+  probarCamara,
+  verificarAccesoCamaras,
+} from "./camaras.service";
+
+/**
+ * Cámaras IP (docs/GUIA_CAMARAS.md).
+ * - Ver, girar y zoom: miembros de la casa, admin y la guardia si el admin lo habilitó en esa casa.
+ * - Cargar, editar, borrar y probar: solo el admin (/api/camaras/admin/...).
+ */
+export const camarasRouter = Router();
+
+export const MAX_CAMARAS_POR_CASA = 16;
+
+const camaraDTO = (c: Camara) => ({
+  id: c.id,
+  casaId: c.casaId,
+  nombre: c.nombre,
+  marca: c.marca,
+  tienePtz: c.tienePtz,
+  orden: c.orden,
+  activa: c.activa,
+});
+
+/** Para el panel admin: todo menos la contraseña. */
+const camaraAdminDTO = (c: Camara) => ({
+  ...camaraDTO(c),
+  ipLocal: c.ipLocal,
+  puertoRtsp: c.puertoRtsp,
+  puertoOnvif: c.puertoOnvif,
+  puertoRtspExterno: c.puertoRtspExterno,
+  puertoOnvifExterno: c.puertoOnvifExterno,
+  usuario: c.usuario,
+  tienePassword: !!c.passwordEnc,
+  rutaRtsp: c.rutaRtsp,
+  calidad: c.calidad,
+});
+
+const ordenCamaras = [{ orden: "asc" as const }, { id: "asc" as const }];
+
+// ---------------------------------------------------------------------------
+// Ver y manejar
+// ---------------------------------------------------------------------------
+camarasRouter.get("/casa/:casaId", async (req, res) => {
+  const u = usuarioDe(req);
+  const casaId = leerId(req.params.casaId);
+  await verificarAccesoCamaras(u, casaId);
+  const camaras = await prisma.camara.findMany({ where: { casaId, activa: true }, orderBy: ordenCamaras });
+  res.json(camaras.map(camaraDTO));
+});
+
+camarasRouter.get("/:id/foto", async (req, res) => {
+  const camara = await camaraVisible(usuarioDe(req), leerId(req.params.id));
+  const foto = await fotoCamara(camara);
+  res.setHeader("Content-Type", "image/jpeg");
+  res.setHeader("Cache-Control", "private, max-age=10");
+  res.send(foto);
+});
+
+/** Pase de un solo uso para abrir el video en vivo (WebSocket en /api/camaras/video?pase=...). */
+camarasRouter.post("/:id/sesion", async (req, res) => {
+  const u = usuarioDe(req);
+  const camara = await camaraVisible(u, leerId(req.params.id));
+  if (!go2rtcConfigurado()) {
+    throw new HttpError(503, "video_no_configurado", "El video de las cámaras todavía no está configurado en el servidor");
+  }
+  await asegurarStream(camara);
+  const { pase, venceEn } = crearPase(camara.id, u.id);
+  res.json({ url: `/api/camaras/video?pase=${pase}`, venceEn });
+});
+
+const esquemaPtz = z.discriminatedUnion("accion", [
+  z.object({
+    accion: z.literal("mover"),
+    x: z.number().min(-1).max(1).default(0),
+    y: z.number().min(-1).max(1).default(0),
+    zoom: z.number().min(-1).max(1).default(0),
+  }),
+  z.object({ accion: z.literal("detener") }),
+  z.object({ accion: z.literal("ir"), posicion: z.number().int().min(1).max(8) }),
+  z.object({ accion: z.literal("guardar"), posicion: z.number().int().min(1).max(8) }),
+]);
+
+camarasRouter.post("/:id/ptz", async (req, res) => {
+  const u = usuarioDe(req);
+  const camara = await camaraVisible(u, leerId(req.params.id));
+  const accion = esquemaPtz.parse(req.body);
+  // Guardar una posición cambia la cámara para todos: la guardia solo mira y gira
+  if (accion.accion === "guardar" && u.rol === "GUARDIA") throw prohibido("La guardia no puede guardar posiciones");
+  await controlarCamara(camara, accion);
+  res.status(204).end();
+});
+
+camarasRouter.get("/:id/posiciones", async (req, res) => {
+  const camara = await camaraVisible(usuarioDe(req), leerId(req.params.id));
+  res.json({ posiciones: await posicionesGuardadas(camara) });
+});
+
+// ---------------------------------------------------------------------------
+// Panel admin
+// ---------------------------------------------------------------------------
+const adminCamaras = Router();
+adminCamaras.use(requerirRol("ADMIN"));
+camarasRouter.use("/admin", adminCamaras);
+
+const host = z
+  .string()
+  .trim()
+  .min(1, "Poné la IP de la cámara")
+  .max(253)
+  .regex(/^[A-Za-z0-9.\-:]+$/, "Escribí solo la IP o la dirección, sin http:// ni barras");
+const puerto = z.number().int().min(1, "Puerto inválido").max(65535, "Puerto inválido");
+
+const esquemaCamara = z.object({
+  nombre: z.string().trim().min(1, "Poné un nombre").max(40, "Máximo 40 caracteres"),
+  marca: z.enum(CODIGOS_MARCA),
+  ipLocal: host,
+  puertoRtsp: puerto.optional(),
+  puertoOnvif: puerto.nullable().optional(),
+  puertoRtspExterno: puerto.nullable().optional(),
+  puertoOnvifExterno: puerto.nullable().optional(),
+  usuario: z.string().trim().max(64).optional(),
+  // undefined = no cambia; "" = sin contraseña
+  password: z.string().max(128).optional(),
+  rutaRtsp: z.string().trim().max(500).nullable().optional(),
+  calidad: z.enum(["ALTA", "BAJA"]).optional(),
+  tienePtz: z.boolean().optional(),
+  orden: z.number().int().min(0).max(99).optional(),
+  activa: z.boolean().optional(),
+});
+
+type DatosCamara = z.infer<typeof esquemaCamara>;
+
+/** Lo que se guarda en la base (la contraseña, cifrada). */
+function datosParaBase(d: Partial<DatosCamara>) {
+  const { password, rutaRtsp, ...resto } = d;
+  return {
+    ...resto,
+    ...(rutaRtsp !== undefined ? { rutaRtsp: rutaRtsp || null } : {}),
+    ...(password !== undefined ? { passwordEnc: password ? cifrar(password) : null } : {}),
+  };
+}
+
+adminCamaras.get("/casa/:casaId", async (req, res) => {
+  const casaId = leerId(req.params.casaId);
+  const casa = await prisma.casa.findUnique({ where: { id: casaId }, select: { id: true, direccionPublica: true, guardiaVeCamaras: true } });
+  if (!casa) throw noEncontrado("Casa no encontrada");
+  const [camaras, placa] = await Promise.all([
+    prisma.camara.findMany({ where: { casaId }, orderBy: ordenCamaras }),
+    prisma.dispositivo.findFirst({
+      where: { casaId, ipPublica: { not: null } },
+      orderBy: [{ online: "desc" }, { ultimaConexion: { sort: "desc", nulls: "last" } }],
+      select: { ipPublica: true },
+    }),
+  ]);
+  res.json({
+    ajustes: { ...casa, ipPublicaPlaca: placa?.ipPublica ?? null },
+    videoDisponible: go2rtcConfigurado(),
+    camaras: camaras.map(camaraAdminDTO),
+  });
+});
+
+adminCamaras.put("/casa/:casaId/ajustes", async (req, res) => {
+  const casaId = leerId(req.params.casaId);
+  const datos = z
+    .object({
+      direccionPublica: host.nullable().or(z.literal("").transform(() => null)).optional(),
+      guardiaVeCamaras: z.boolean().optional(),
+    })
+    .parse(req.body);
+  if (!(await prisma.casa.findUnique({ where: { id: casaId } }))) throw noEncontrado("Casa no encontrada");
+  const casa = await prisma.casa.update({
+    where: { id: casaId },
+    data: datos,
+    select: { id: true, direccionPublica: true, guardiaVeCamaras: true },
+  });
+  res.json(casa);
+});
+
+adminCamaras.post("/casa/:casaId", async (req, res) => {
+  const casaId = leerId(req.params.casaId);
+  const datos = esquemaCamara.parse(req.body);
+  if (!(await prisma.casa.findUnique({ where: { id: casaId } }))) throw noEncontrado("Casa no encontrada");
+  const cantidad = await prisma.camara.count({ where: { casaId } });
+  if (cantidad >= MAX_CAMARAS_POR_CASA) {
+    throw new HttpError(400, "limite_camaras", `Una casa puede tener hasta ${MAX_CAMARAS_POR_CASA} cámaras`);
+  }
+  const m = marcaDe(datos.marca);
+  const camara = await prisma.camara.create({
+    data: {
+      casaId,
+      puertoRtsp: m.puertoRtsp,
+      puertoOnvif: m.puertoOnvif,
+      usuario: m.usuario,
+      orden: cantidad,
+      ...datosParaBase(datos),
+      nombre: datos.nombre,
+      marca: datos.marca,
+      ipLocal: datos.ipLocal,
+      // Sin ONVIF no hay giro
+      ...(datos.puertoOnvif === null || (datos.puertoOnvif === undefined && m.puertoOnvif === null) ? { tienePtz: false } : {}),
+    },
+  });
+  res.status(201).json(camaraAdminDTO(camara));
+});
+
+adminCamaras.put("/:id", async (req, res) => {
+  const id = leerId(req.params.id);
+  const datos = esquemaCamara.partial().parse(req.body);
+  if (!(await prisma.camara.findUnique({ where: { id } }))) throw noEncontrado("Cámara no encontrada");
+  const camara = await prisma.camara.update({
+    where: { id },
+    data: { ...datosParaBase(datos), ...(datos.puertoOnvif === null ? { tienePtz: false } : {}) },
+  });
+  await olvidarCamara(id);
+  res.json(camaraAdminDTO(camara));
+});
+
+adminCamaras.delete("/:id", async (req, res) => {
+  const id = leerId(req.params.id);
+  if (!(await prisma.camara.findUnique({ where: { id } }))) throw noEncontrado("Cámara no encontrada");
+  await prisma.camara.delete({ where: { id } });
+  await olvidarCamara(id, true);
+  res.status(204).end();
+});
+
+/**
+ * Prueba la conexión con los datos del formulario (antes de guardar). Con `camaraId` y sin `password`
+ * usa la contraseña ya guardada.
+ */
+adminCamaras.post("/probar", async (req, res) => {
+  const datos = esquemaCamara
+    .extend({ casaId: z.number().int().positive(), camaraId: z.number().int().positive().optional() })
+    .parse(req.body);
+  if (!(await prisma.casa.findUnique({ where: { id: datos.casaId } }))) throw noEncontrado("Casa no encontrada");
+  const m = marcaDe(datos.marca);
+  let password = datos.password ?? "";
+  if (datos.password === undefined && datos.camaraId) {
+    const guardada = await prisma.camara.findFirst({ where: { id: datos.camaraId, casaId: datos.casaId } });
+    if (guardada) password = configDe(guardada).password;
+  }
+  const resultado = await probarCamara(
+    {
+      marca: datos.marca,
+      ipLocal: datos.ipLocal,
+      puertoRtsp: datos.puertoRtsp ?? m.puertoRtsp,
+      puertoOnvif: datos.puertoOnvif === undefined ? m.puertoOnvif : datos.puertoOnvif,
+      puertoRtspExterno: datos.puertoRtspExterno ?? null,
+      puertoOnvifExterno: datos.puertoOnvifExterno ?? null,
+      usuario: datos.usuario ?? m.usuario,
+      password,
+      rutaRtsp: datos.rutaRtsp || null,
+      calidad: datos.calidad ?? "ALTA",
+    },
+    datos.casaId,
+  );
+  res.json(resultado);
+});

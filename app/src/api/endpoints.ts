@@ -1,6 +1,12 @@
 import { api, apiConEstado } from "./cliente";
 import type {
   Barrio,
+  CalidadCamara,
+  Camara,
+  CamaraAdmin,
+  CamarasCasaAdmin,
+  CodigoMarca,
+  ResultadoPruebaCamara,
   Casa,
   CasaAdmin,
   CasaGuardia,
@@ -100,6 +106,23 @@ export const placas = {
   desvincular: (id: number) => api<void>(`/api/dispositivos/${id}/vinculo`, { metodo: "DELETE" }),
 };
 
+// ---------------------------------------------------------------- Cámaras
+export type AccionPtz =
+  | { accion: "mover"; x?: number; y?: number; zoom?: number }
+  | { accion: "detener" }
+  | { accion: "ir"; posicion: number }
+  | { accion: "guardar"; posicion: number };
+
+export const camaras = {
+  deCasa: (casaId: number) => api<Camara[]>(`/api/camaras/casa/${casaId}`),
+  /** Pase de un solo uso (60 s) para abrir el video en vivo por WebSocket */
+  sesion: (id: number) => api<{ url: string; venceEn: string }>(`/api/camaras/${id}/sesion`, { metodo: "POST" }),
+  ptz: (id: number, a: AccionPtz) => api<void>(`/api/camaras/${id}/ptz`, { metodo: "POST", cuerpo: a }),
+  posiciones: (id: number) => api<{ posiciones: number[] }>(`/api/camaras/${id}/posiciones`),
+  /** Ruta de la foto actual (se pide con el token en la cabecera) */
+  rutaFoto: (id: number) => `/api/camaras/${id}/foto`,
+};
+
 // ---------------------------------------------------------------- Guardia
 export const guardia = {
   resumen: () => api<ResumenGuardia>("/api/guardia/resumen"),
@@ -135,6 +158,34 @@ export interface DatosCasa {
   retardoEntradaSeg?: number;
   activa?: boolean;
 }
+
+export interface DatosCamara {
+  nombre: string;
+  marca: CodigoMarca;
+  ipLocal: string;
+  puertoRtsp?: number;
+  puertoOnvif?: number | null;
+  puertoRtspExterno?: number | null;
+  puertoOnvifExterno?: number | null;
+  usuario?: string;
+  /** undefined = no cambia; "" = sin contraseña */
+  password?: string;
+  rutaRtsp?: string | null;
+  calidad?: CalidadCamara;
+  tienePtz?: boolean;
+  activa?: boolean;
+}
+
+export const adminCamaras = {
+  deCasa: (casaId: number) => api<CamarasCasaAdmin>(`/api/camaras/admin/casa/${casaId}`),
+  ajustes: (casaId: number, d: { direccionPublica?: string | null; guardiaVeCamaras?: boolean }) =>
+    api<CamarasCasaAdmin["ajustes"]>(`/api/camaras/admin/casa/${casaId}/ajustes`, { metodo: "PUT", cuerpo: d }),
+  crear: (casaId: number, d: DatosCamara) => api<CamaraAdmin>(`/api/camaras/admin/casa/${casaId}`, { metodo: "POST", cuerpo: d }),
+  editar: (id: number, d: Partial<DatosCamara>) => api<CamaraAdmin>(`/api/camaras/admin/${id}`, { metodo: "PUT", cuerpo: d }),
+  borrar: (id: number) => api<void>(`/api/camaras/admin/${id}`, { metodo: "DELETE" }),
+  probar: (d: DatosCamara & { casaId: number; camaraId?: number }) =>
+    api<ResultadoPruebaCamara>("/api/camaras/admin/probar", { metodo: "POST", cuerpo: d }),
+};
 
 export const admin = {
   usuarios: (p: { q?: string; rol?: Rol } = {}) => api<UsuarioAdmin[]>(`/api/admin/usuarios${qs(p)}`),

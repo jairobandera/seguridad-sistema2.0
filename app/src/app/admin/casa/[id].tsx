@@ -9,6 +9,7 @@ import { mensajeDeError } from "@/api/cliente";
 import type { CasaAdmin, DispositivoAdmin, Paquete, RolCasa } from "@/api/tipos";
 import { Cargando } from "@/components/Estados";
 import { haceCuanto, nombreCompleto } from "@/utils/formato";
+import { CamarasCasaAdmin } from "@/components/camaras/CamarasCasaAdmin";
 
 interface MiembroForm {
   usuarioId: number;
@@ -207,6 +208,8 @@ function CasaForm({ id, casa }: { id: string; casa: CasaAdmin | null }) {
             ))}
           </Card>
         ) : null}
+
+        {casa ? <CamarasCasaAdmin casaId={casa.id} tieneGuardia={casa.tieneGuardia} /> : null}
 
         <HelperText type="error" visible={!!error}>
           {error}

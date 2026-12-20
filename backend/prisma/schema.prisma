@@ -109,6 +109,10 @@ model Casa {
   // Código que el dueño comparte para que se registren sus familiares (ej. F-4HT8WQ)
   codigoFamilia     String?  @unique
   activa            Boolean  @default(true)
+  // Cámaras: dirección pública a mano (DDNS o IP fija). Vacía = la IP pública desde la que se conecta la placa
+  direccionPublica  String?
+  // La guardia ve las cámaras solo si el admin lo habilita
+  guardiaVeCamaras  Boolean  @default(false)
   creadoEn          DateTime @default(now())
 
   miembros     CasaMiembro[]
@@ -150,6 +154,8 @@ model Dispositivo {
   // Último aviso de batería baja enviado (20 o 10 %); se borra al pasar el 30 % (cargada)
   avisoBateria    Int?
   ip              String?
+  // IP pública (IPv4) de la casa, vista por el servidor cuando la placa se conecta. La usan las cámaras.
+  ipPublica       String?
   puertaAbierta   Boolean?
   // Armado parcial: quedó afuera de la alarma en este armado (se limpia al desarmar)
   excluidoAlarma  Boolean   @default(false)
@@ -311,13 +317,33 @@ model PushToken {
   usuario       Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
 }
 
+// Cámara IP de una casa. Solo el admin las carga. El servidor llega a ellas por los puertos abiertos en el
+// router de la casa (ver docs/GUIA_CAMARAS.md): el video (RTSP) pasa por go2rtc y el giro/zoom va por ONVIF.
 model Camara {
-  id        Int     @id @default(autoincrement())
-  nombre    String
-  urlRTSP   String? @db.Text
-  urlWebRTC String? @db.Text
-  activa    Boolean @default(true)
-  tipo      String?
-  casaId    Int
-  casa      Casa    @relation(fields: [casaId], references: [id], onDelete: Cascade)
+  id                 Int      @id @default(autoincrement())
+  nombre             String
+  // ICSEE (Testigo y similares), HIKVISION, DAHUA, TAPO, ONVIF (cualquier otra) o RTSP (solo video, a mano)
+  marca              String   @default("ICSEE")
+  // IP de la cámara dentro de la casa (ej. 192.168.1.51)
+  ipLocal            String
+  puertoRtsp         Int      @default(554)
+  // null = la cámara no tiene ONVIF (no gira)
+  puertoOnvif        Int?
+  // Puertos abiertos en el router para llegar desde internet (null = el mismo número que adentro)
+  puertoRtspExterno  Int?
+  puertoOnvifExterno Int?
+  usuario            String   @default("admin")
+  passwordEnc        String?  @db.Text
+  // Ruta del video a mano (ej. "/stream1"). null = automática según la marca (o por ONVIF)
+  rutaRtsp           String?  @db.Text
+  // ALTA = calidad principal; BAJA = la secundaria (menos datos, anda mejor con internet lento)
+  calidad            String   @default("ALTA")
+  tienePtz           Boolean  @default(false)
+  orden              Int      @default(0)
+  activa             Boolean  @default(true)
+  creadoEn           DateTime @default(now())
+  casaId             Int
+  casa               Casa     @relation(fields: [casaId], references: [id], onDelete: Cascade)
+
+  @@index([casaId])
 }

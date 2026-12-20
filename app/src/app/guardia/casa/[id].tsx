@@ -2,7 +2,7 @@ import { Linking, RefreshControl, ScrollView, View } from "react-native";
 import { Appbar, Button, Card, Divider, IconButton, List, Text } from "react-native-paper";
 import { router, useLocalSearchParams } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { guardia } from "@/api/endpoints";
+import { camaras, guardia } from "@/api/endpoints";
 import { EventoItem } from "@/components/EventoItem";
 import { Indicador } from "@/components/Indicador";
 import { Cargando, ErrorReintentar } from "@/components/Estados";
@@ -17,6 +17,8 @@ export default function CasaGuardiaDetalle() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["guardia", "casa", Number(id)], queryFn: () => guardia.casa(Number(id)) });
+  // Solo si el admin habilitó las cámaras de esta casa para la guardia (si no, la API responde 403)
+  const camarasCasa = useQuery({ queryKey: ["camaras", "casa", Number(id)], queryFn: () => camaras.deCasa(Number(id)), retry: false });
   const resolverTodo = useMutation({
     mutationFn: () => guardia.resolverTodo(Number(id)),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["guardia"] }),
@@ -65,6 +67,16 @@ export default function CasaGuardiaDetalle() {
                 </View>
               ))}
             </Card>
+          ) : null}
+
+          {camarasCasa.data?.length ? (
+            <Button
+              mode="contained-tonal"
+              icon="cctv"
+              onPress={() => router.push({ pathname: "/camaras/[casaId]", params: { casaId: String(c.id), titulo: direccion(c) } })}
+            >
+              Ver cámaras ({camarasCasa.data.length})
+            </Button>
           ) : null}
 
           {abiertas > 0 ? (

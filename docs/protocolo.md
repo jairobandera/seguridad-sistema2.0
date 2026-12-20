@@ -272,5 +272,25 @@ Todo filtrado a las casas con guardia de los barrios que cubre el guardia (el ad
 `PUT /api/admin/casas/:id/miembros` `{miembros:[{usuarioId,rol}]}`,
 `GET /api/admin/dispositivos?estado=`, `GET /api/admin/sistema`.
 
+### Cámaras IP (ver docs/GUIA_CAMARAS.md)
+Ver (miembros de la casa, admin y guardia solo si `Casa.guardiaVeCamaras`):
+`GET /api/camaras/casa/:casaId` → `[{id, casaId, nombre, marca, tienePtz, orden, activa}]` (sin datos de conexión),
+`GET /api/camaras/:id/foto` → JPEG (se guarda 15 s),
+`POST /api/camaras/:id/sesion` → `{url:"/api/camaras/video?pase=…", venceEn}` (pase de 60 s y un solo uso; 503 `video_no_configurado` sin go2rtc),
+`POST /api/camaras/:id/ptz` `{accion:"mover", x?, y?, zoom?}` (−1 a 1; la app lo repite cada ~1 s mientras se aprieta y el servidor frena a los 2,5 s sin repetición) | `{accion:"detener"}` | `{accion:"ir"|"guardar", posicion:1..8}` (la guardia no puede guardar) → 204,
+`GET /api/camaras/:id/posiciones` → `{posiciones:number[]}`.
+
+Video en vivo: WebSocket `GET /api/camaras/video?pase=…`. El backend lo empalma con go2rtc (`/api/ws?src=cam{id}`):
+la app manda `{"type":"mse","value":"<códecs>"}` y recibe `{"type":"mse","value":"video/mp4; codecs=…"}` y luego pedazos fMP4 binarios.
+
+Admin (`/api/camaras/admin/…`): `GET casa/:casaId` → `{ajustes:{direccionPublica, guardiaVeCamaras, ipPublicaPlaca}, videoDisponible, camaras:[…con ipLocal, puertos, usuario, tienePassword, rutaRtsp, calidad]}`,
+`PUT casa/:casaId/ajustes` `{direccionPublica?, guardiaVeCamaras?}`, `POST casa/:casaId` (máx. 16 por casa), `PUT :id`, `DELETE :id`
+(`password`: sin mandar = no cambia, `""` = sin clave; se guarda cifrada y nunca se devuelve),
+`POST probar` `{...datos, casaId, camaraId?}` → `{destino, video, imagen, control}`.
+
+Dirección de la casa para llegar a las cámaras: `Casa.direccionPublica` (a mano) o, si no hay, `Dispositivo.ipPublica`
+(IPv4 pública desde la que se conectó la placa por MQTT; las privadas no se guardan). Con dirección pública se usan los
+puertos externos (abiertos en el router); sin ella, la IP local y los puertos de la cámara (servidor en la misma red).
+
 `GET /health` y `GET /api/health` (públicos) → `{ok, db, mqtt, hora}` (solo `SELECT 1`).
 `GET /api/salud` (pública, para el cron-job) → escribe y lee en la base: `{ok, db:{escritura, lectura, ms, llamadas}, conteos, mqtt, hora}`.

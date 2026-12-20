@@ -1,0 +1,98 @@
+import { useEffect, useState } from "react";
+import { BackHandler, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
+import { Appbar, IconButton, Snackbar, Text, useTheme } from "react-native-paper";
+import { Redirect, router, useLocalSearchParams } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSesion } from "@/store/sesion";
+import { VisorVideo } from "@/components/camaras/VisorVideo";
+import { ControlPtz } from "@/components/camaras/ControlPtz";
+
+/**
+ * Visor de una cámara: video en vivo grande y, si gira, las flechas, el zoom y las posiciones.
+ * "Pantalla completa" gira el video 90° para verlo acostado (la app está fija en vertical).
+ * El video es el mismo elemento en los dos modos: no se corta al cambiar.
+ */
+export default function VisorCamara() {
+  const { id, nombre, ptz } = useLocalSearchParams<{ id: string; nombre?: string; ptz?: string }>();
+  const usuario = useSesion((s) => s.usuario);
+  const tema = useTheme();
+  const insets = useSafeAreaInsets();
+  const { width: W, height: H } = useWindowDimensions();
+  const [completa, setCompleta] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const camaraId = Number(id);
+  const gira = ptz === "1";
+
+  useEffect(() => {
+    if (!completa) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setCompleta(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [completa]);
+
+  if (!usuario) return <Redirect href="/" />;
+  const puedeGuardar = usuario.rol !== "GUARDIA";
+
+  // Acostado: un rectángulo de H x W girado 90° y centrado en la pantalla
+  const estiloVideo = completa
+    ? { position: "absolute" as const, width: H, height: W, top: (H - W) / 2, left: (W - H) / 2, transform: [{ rotate: "90deg" }], zIndex: 10 }
+    : { width: W, height: (W * 9) / 16 };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: completa ? "#000000" : tema.colors.background }}>
+      <StatusBar hidden={completa} style={completa ? "light" : "auto"} />
+      {!completa ? (
+        <Appbar.Header>
+          <Appbar.BackAction onPress={() => router.back()} />
+          <Appbar.Content title={nombre ?? "Cámara"} />
+          <Appbar.Action icon="fullscreen" accessibilityLabel="Pantalla completa" onPress={() => setCompleta(true)} />
+        </Appbar.Header>
+      ) : null}
+
+      <View style={estiloVideo}>
+        <VisorVideo camaraId={camaraId} style={StyleSheet.absoluteFill} />
+        {completa ? (
+          <>
+            <IconButton
+              icon="fullscreen-exit"
+              iconColor="#FFFFFF"
+              containerColor="rgba(0,0,0,0.45)"
+              style={{ position: "absolute", top: 8, left: 8 }}
+              onPress={() => setCompleta(false)}
+              accessibilityLabel="Salir de pantalla completa"
+            />
+            {gira ? (
+              <View style={{ position: "absolute", right: 16, bottom: 16 }}>
+                <ControlPtz camaraId={camaraId} puedeGuardar={puedeGuardar} compacto alError={setError} />
+              </View>
+            ) : null}
+          </>
+        ) : null}
+      </View>
+
+      {!completa ? (
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 16 + insets.bottom }}>
+          {gira ? (
+            <>
+              <Text variant="bodyMedium" style={{ textAlign: "center", marginBottom: 16, color: tema.colors.onSurfaceVariant }}>
+                Mantené apretada una flecha para girar la cámara
+              </Text>
+              <ControlPtz camaraId={camaraId} puedeGuardar={puedeGuardar} alError={setError} />
+            </>
+          ) : (
+            <Text variant="bodyMedium" style={{ textAlign: "center", color: tema.colors.onSurfaceVariant }}>
+              Esta cámara es fija (no gira).
+            </Text>
+          )}
+        </ScrollView>
+      ) : null}
+
+      <Snackbar visible={!!error} onDismiss={() => setError(null)} duration={4000} style={{ zIndex: 20 }}>
+        {error}
+      </Snackbar>
+    </View>
+  );
+}

@@ -47,6 +47,10 @@ const esquema = z.object({
   EMAIL_REMITENTE: z.string().email().optional(),
   EMAIL_NOMBRE_REMITENTE: z.string().default("GuardiEl"),
 
+  // Cámaras IP: dirección INTERNA de go2rtc (convierte el video de las cámaras para el celular).
+  // Ej. http://go2rtc:1984 en la VPS o http://127.0.0.1:1984 en tu PC. Vacío = sin video (el giro igual anda).
+  GO2RTC_URL: z.preprocess((v) => (v === "" ? undefined : v), z.string().url().optional()),
+
   SEED_ADMIN_EMAIL: z.string().email().optional(),
   SEED_ADMIN_PASSWORD: z.string().min(8).optional(),
 });
