@@ -21,11 +21,14 @@ export function ControlPtz({
   camaraId,
   puedeGuardar,
   compacto = false,
+  conZoom = true,
   alError,
 }: {
   camaraId: number;
   puedeGuardar: boolean;
   compacto?: boolean;
+  /** false = la cámara no tiene zoom óptico (Testigo): sin lupas, se hace zoom con los dedos sobre la imagen */
+  conZoom?: boolean;
   alError: (mensaje: string) => void;
 }) {
   const tema = useTheme();
@@ -117,7 +120,7 @@ export function ControlPtz({
     </View>
   );
 
-  const zoom = (
+  const zoom = !conZoom ? null : (
     <View style={{ gap: compacto ? 4 : 12, justifyContent: "center" }}>
       {boton("Acercar", "magnify-plus-outline", { zoom: VELOCIDAD })}
       {boton("Alejar", "magnify-minus-outline", { zoom: -VELOCIDAD })}

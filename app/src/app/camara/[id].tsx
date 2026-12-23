@@ -14,7 +14,7 @@ import { ControlPtz } from "@/components/camaras/ControlPtz";
  * El video es el mismo elemento en los dos modos: no se corta al cambiar.
  */
 export default function VisorCamara() {
-  const { id, nombre, ptz } = useLocalSearchParams<{ id: string; nombre?: string; ptz?: string }>();
+  const { id, nombre, ptz, zoom } = useLocalSearchParams<{ id: string; nombre?: string; ptz?: string; zoom?: string }>();
   const usuario = useSesion((s) => s.usuario);
   const tema = useTheme();
   const insets = useSafeAreaInsets();
@@ -23,6 +23,8 @@ export default function VisorCamara() {
   const [error, setError] = useState<string | null>(null);
   const camaraId = Number(id);
   const gira = ptz === "1";
+  // Sin zoom óptico (Testigo): no hay lupas, el zoom se hace con los dedos sobre la imagen
+  const zoomOptico = zoom !== "0";
 
   useEffect(() => {
     if (!completa) return;
@@ -66,7 +68,7 @@ export default function VisorCamara() {
             />
             {gira ? (
               <View style={{ position: "absolute", right: 16, bottom: 16 }}>
-                <ControlPtz camaraId={camaraId} puedeGuardar={puedeGuardar} compacto alError={setError} />
+                <ControlPtz camaraId={camaraId} puedeGuardar={puedeGuardar} compacto conZoom={zoomOptico} alError={setError} />
               </View>
             ) : null}
           </>
@@ -75,12 +77,15 @@ export default function VisorCamara() {
 
       {!completa ? (
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 16 + insets.bottom }}>
+          <Text variant="bodySmall" style={{ textAlign: "center", marginBottom: 12, color: tema.colors.onSurfaceVariant }}>
+            Pellizcá la imagen para hacer zoom · tocá dos veces para acercar o volver
+          </Text>
           {gira ? (
             <>
               <Text variant="bodyMedium" style={{ textAlign: "center", marginBottom: 16, color: tema.colors.onSurfaceVariant }}>
                 Mantené apretada una flecha para girar la cámara
               </Text>
-              <ControlPtz camaraId={camaraId} puedeGuardar={puedeGuardar} alError={setError} />
+              <ControlPtz camaraId={camaraId} puedeGuardar={puedeGuardar} conZoom={zoomOptico} alError={setError} />
             </>
           ) : (
             <Text variant="bodyMedium" style={{ textAlign: "center", color: tema.colors.onSurfaceVariant }}>

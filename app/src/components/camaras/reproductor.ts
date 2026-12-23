@@ -7,16 +7,110 @@
  *
  * Avisa a la app con postMessage: reproduciendo | cerrado | error | formato (el celular no soporta el códec).
  */
+/**
+ * Zoom digital con los dedos (como en ICSee), para cámaras sin zoom óptico:
+ * pellizcar = acercar/alejar (hasta 5x) · un dedo = moverse por la imagen ampliada · doble toque = acercar 2,5x
+ * en ese punto o volver a tamaño normal. Solo agranda la imagen en el celular: la cámara no se entera.
+ */
+const ZOOM_JS = `
+(function () {
+  var v = document.getElementById("v");
+  var cartel = document.getElementById("zoom");
+  var MAX = 5;
+  var escala = 1, tx = 0, ty = 0;
+  var gesto = null, ultimoToque = 0, ocultar = null;
+  v.style.transformOrigin = "0 0";
+
+  function limitar() {
+    var W = window.innerWidth, H = window.innerHeight;
+    if (escala <= 1.01) { escala = 1; tx = 0; ty = 0; return; }
+    tx = Math.min(0, Math.max(W - W * escala, tx));
+    ty = Math.min(0, Math.max(H - H * escala, ty));
+  }
+  function aplicar() {
+    limitar();
+    v.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + escala + ")";
+    if (escala > 1) {
+      cartel.textContent = escala.toFixed(1).replace(".", ",") + "x";
+      cartel.style.display = "block";
+      if (ocultar) clearTimeout(ocultar);
+      ocultar = setTimeout(function () { cartel.style.display = "none"; }, 1500);
+    } else {
+      cartel.style.display = "none";
+    }
+  }
+  function distancia(t) { var dx = t[0].clientX - t[1].clientX, dy = t[0].clientY - t[1].clientY; return Math.sqrt(dx * dx + dy * dy) || 1; }
+  function centro(t) { return { x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 }; }
+  /** Acerca a la escala s dejando quieto el punto (px, py) de la pantalla */
+  function zoomEn(s, px, py, s0, tx0, ty0) {
+    var cx = (px - tx0) / s0, cy = (py - ty0) / s0;
+    escala = Math.max(1, Math.min(MAX, s));
+    tx = px - cx * escala;
+    ty = py - cy * escala;
+  }
+  function empezarPaneo(t) { gesto = { tipo: "paneo", x0: t.clientX, y0: t.clientY, tx0: tx, ty0: ty }; }
+
+  document.addEventListener("touchstart", function (e) {
+    var t = e.touches;
+    if (t.length === 2) {
+      var c = centro(t);
+      gesto = { tipo: "pellizco", d0: distancia(t), s0: escala, cx0: c.x, cy0: c.y, tx0: tx, ty0: ty };
+    } else if (t.length === 1) {
+      var ahora = Date.now();
+      if (ahora - ultimoToque < 300) {
+        // Doble toque: acerca en ese punto o vuelve a normal
+        if (escala > 1) { escala = 1; } else { zoomEn(2.5, t[0].clientX, t[0].clientY, escala, tx, ty); }
+        aplicar();
+        ultimoToque = 0;
+        gesto = null;
+        return;
+      }
+      ultimoToque = ahora;
+      if (escala > 1) empezarPaneo(t[0]);
+    }
+  }, { passive: false });
+
+  document.addEventListener("touchmove", function (e) {
+    if (!gesto) return;
+    e.preventDefault();
+    var t = e.touches;
+    if (gesto.tipo === "pellizco" && t.length >= 2) {
+      var c = centro(t);
+      zoomEn(gesto.s0 * distancia(t) / gesto.d0, gesto.cx0, gesto.cy0, gesto.s0, gesto.tx0, gesto.ty0);
+      // Mover los dos dedos juntos también desplaza la imagen
+      tx += c.x - gesto.cx0;
+      ty += c.y - gesto.cy0;
+      aplicar();
+    } else if (gesto.tipo === "paneo" && t.length === 1) {
+      tx = gesto.tx0 + (t[0].clientX - gesto.x0);
+      ty = gesto.ty0 + (t[0].clientY - gesto.y0);
+      aplicar();
+    }
+  }, { passive: false });
+
+  document.addEventListener("touchend", function (e) {
+    var t = e.touches;
+    if (t.length === 1 && escala > 1) empezarPaneo(t[0]);
+    else if (t.length === 0) gesto = null;
+  });
+
+  window.addEventListener("resize", aplicar);
+})();
+`;
+
 export function htmlReproductor(urlWs: string): string {
   return `<!DOCTYPE html>
 <html><head>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <style>
-html,body{margin:0;padding:0;height:100%;background:#000;overflow:hidden}
-video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+html,body{margin:0;padding:0;height:100%;background:#000;overflow:hidden;touch-action:none}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;will-change:transform}
+#zoom{position:absolute;top:8px;right:8px;display:none;background:rgba(0,0,0,.55);color:#fff;font:600 13px sans-serif;padding:3px 9px;border-radius:12px}
 </style>
 </head><body>
 <video id="v" autoplay muted playsinline></video>
+<div id="zoom"></div>
+<script>${ZOOM_JS}</script>
 <script>
 (function () {
   var URL_WS = ${JSON.stringify(urlWs)};

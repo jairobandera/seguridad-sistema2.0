@@ -12,8 +12,14 @@ import { VisorVideo } from "./VisorVideo";
 // En el mosaico en vivo, más de 4 videos juntos es demasiado para el celular y los datos
 const MAX_EN_VIVO = 4;
 
+/** Las Testigo / ICSee (puerto 34567) no tienen zoom óptico: en el visor se usa el zoom con los dedos */
+export const tieneZoomOptico = (c: Pick<Camara, "marca">) => c.marca !== "ICSEE_DVRIP";
+
 export function abrirCamara(c: Camara) {
-  router.push({ pathname: "/camara/[id]", params: { id: String(c.id), nombre: c.nombre, ptz: c.tienePtz ? "1" : "0" } });
+  router.push({
+    pathname: "/camara/[id]",
+    params: { id: String(c.id), nombre: c.nombre, ptz: c.tienePtz ? "1" : "0", zoom: tieneZoomOptico(c) ? "1" : "0" },
+  });
 }
 
 /** Cámaras de una casa: fotos que se actualizan solas o mosaico en vivo. Tocar una abre el visor. */

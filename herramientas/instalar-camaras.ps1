@@ -27,6 +27,8 @@ try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 $PUERTO_ICSEE = 34567
 $PRIMER_PUERTO_ROUTER = 34561
 $PRIMERA_IP_FIJA = 51
+# Comienzo de la MAC de las cámaras ICSee / Xiongmai (el fabricante). Si aparece otra marca de ICSee, se agrega acá.
+$MACS_ICSEE = @("30:ff:f6")
 
 # =====================================================================================================
 # Pantalla
@@ -126,54 +128,71 @@ function FormatearMac([string]$mac) {
 }
 
 <#
-  Prueba todas las direcciones de la red: ping (para saber cuáles están ocupadas) y los puertos 34567 (ICSee),
-  554 (RTSP) y 8899 (ONVIF). Devuelve las cámaras encontradas y las IP ocupadas.
+  Busca las cámaras sin "golpear" de más: las ICSee bloquean por un rato al equipo que les prueba varios
+  puertos de golpe (protección contra escaneos). Por eso:
+  1. Ping a toda la red: así Windows aprende la MAC de cada equipo y sabemos qué IP están ocupadas.
+  2. Cámara = equipo con MAC del fabricante de las ICSee (30:FF:F6...), aunque no conteste.
+  3. Una sola conexión al puerto 34567 por equipo (nada de otros puertos): confirma que contesta y encuentra
+     ICSee de otra MAC.
 #>
 function BuscarCamaras([string]$base) {
-  $puertos = @($PUERTO_ICSEE, 554, 8899)
-  $intentos = New-Object System.Collections.ArrayList
   $pings = New-Object System.Collections.ArrayList
   foreach ($n in 1..254) {
     $ip = "$base.$n"
     $pg = New-Object System.Net.NetworkInformation.Ping
-    [void]$pings.Add([pscustomobject]@{ Ip = $ip; Tarea = $pg.SendPingAsync($ip, 1200) })
-    foreach ($p in $puertos) {
-      $c = New-Object System.Net.Sockets.TcpClient
-      [void]$intentos.Add([pscustomobject]@{ Ip = $ip; Puerto = $p; Cliente = $c; Tarea = $c.ConnectAsync($ip, $p) })
-    }
+    [void]$pings.Add([pscustomobject]@{ Ip = $ip; Tarea = $pg.SendPingAsync($ip, 1500) })
   }
-  Start-Sleep -Milliseconds 3000
+  Start-Sleep -Milliseconds 2500
 
-  $abiertos = @{}
-  foreach ($i in $intentos) {
-    if ($i.Tarea.Status -eq "RanToCompletion" -and $i.Cliente.Connected) {
-      if (-not $abiertos.ContainsKey($i.Ip)) { $abiertos[$i.Ip] = @() }
-      $abiertos[$i.Ip] += $i.Puerto
-    }
-    try { $i.Cliente.Close() } catch {}
-  }
   $ocupadas = @{}
+  $vivas = @{}
   foreach ($pg in $pings) {
-    if ($pg.Tarea.Status -eq "RanToCompletion" -and $pg.Tarea.Result.Status -eq "Success") { $ocupadas[$pg.Ip] = $true }
+    if ($pg.Tarea.Status -eq "RanToCompletion" -and $pg.Tarea.Result.Status -eq "Success") { $ocupadas[$pg.Ip] = $true; $vivas[$pg.Ip] = $true }
   }
-  foreach ($ip in $abiertos.Keys) { $ocupadas[$ip] = $true }
-  # La tabla de vecinos de Windows también muestra equipos que no responden al ping
+  # La tabla de vecinos de Windows: IP + MAC de cada equipo visto (también los que no responden al ping)
+  $macs = @{}
   Get-NetNeighbor -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     Where-Object { $_.IPAddress -like "$base.*" -and $_.State -ne "Unreachable" -and $_.LinkLayerAddress -and $_.LinkLayerAddress -notmatch "^(00-){5}00$|^(FF-){5}FF$" } |
-    ForEach-Object { $ocupadas[$_.IPAddress] = $true }
+    ForEach-Object { $ocupadas[$_.IPAddress] = $true; $macs[$_.IPAddress] = FormatearMac $_.LinkLayerAddress }
+
+  # Una sola conexión al 34567 por equipo
+  $intentos = New-Object System.Collections.ArrayList
+  foreach ($ip in $ocupadas.Keys) {
+    $c = New-Object System.Net.Sockets.TcpClient
+    [void]$intentos.Add([pscustomobject]@{ Ip = $ip; Cliente = $c; Tarea = $c.ConnectAsync($ip, $PUERTO_ICSEE) })
+  }
+  Start-Sleep -Milliseconds 3500
+  $contestan = @{}
+  foreach ($i in $intentos) {
+    if ($i.Tarea.Status -eq "RanToCompletion" -and $i.Cliente.Connected) { $contestan[$i.Ip] = $true }
+    try { $i.Cliente.Close() } catch {}
+  }
 
   $camaras = @()
-  foreach ($ip in $abiertos.Keys) {
-    $ps = $abiertos[$ip]
-    $mac = (Get-NetNeighbor -IPAddress $ip -ErrorAction SilentlyContinue | Select-Object -First 1).LinkLayerAddress
-    if ($ps -contains $PUERTO_ICSEE) {
-      $camaras += [pscustomobject]@{ Ip = $ip; Mac = (FormatearMac $mac); Tipo = "ICSee"; Puertos = ($ps -join ",") }
-    } elseif (($ps -contains 554) -or ($ps -contains 8899)) {
-      $camaras += [pscustomobject]@{ Ip = $ip; Mac = (FormatearMac $mac); Tipo = "Otra (RTSP/ONVIF)"; Puertos = ($ps -join ",") }
+  foreach ($ip in $ocupadas.Keys) {
+    $mac = $macs[$ip]
+    $porMac = $false
+    if ($mac) { foreach ($prefijo in $MACS_ICSEE) { if ($mac.StartsWith($prefijo)) { $porMac = $true } } }
+    if ($porMac -or $contestan.ContainsKey($ip)) {
+      $camaras += [pscustomobject]@{ Ip = $ip; Mac = $mac; Tipo = "ICSee"; Contesta = [bool]$contestan.ContainsKey($ip); Viva = [bool]$vivas.ContainsKey($ip) }
     }
   }
-  $orden = $camaras | Sort-Object { [int]($_.Ip.Split(".")[3]) }
+  # Windows recuerda un rato la IP vieja de una cámara que cambió de IP: se queda con la que está viva
+  $unicas = @()
+  foreach ($g in ($camaras | Group-Object { if ($_.Mac) { $_.Mac } else { $_.Ip } })) {
+    $unicas += ($g.Group | Sort-Object @{ Expression = { $_.Contesta }; Descending = $true }, @{ Expression = { $_.Viva }; Descending = $true } | Select-Object -First 1)
+  }
+  $orden = $unicas | Sort-Object { [int]($_.Ip.Split(".")[3]) }
   [pscustomobject]@{ Camaras = @($orden); Ocupadas = $ocupadas }
+}
+
+# Una sola conexión al 34567 (para ver si la cámara ya contesta, por ejemplo después de reiniciarla)
+function CamaraContesta([string]$ip) {
+  $c = New-Object System.Net.Sockets.TcpClient
+  $ok = $false
+  try { $ok = $c.ConnectAsync($ip, $PUERTO_ICSEE).Wait(4000) -and $c.Connected } catch {}
+  $c.Close()
+  return $ok
 }
 
 # =====================================================================================================
@@ -542,17 +561,23 @@ function Principal {
   # ---- 2. Cámaras ---------------------------------------------------------------------------------
   Titulo "2. Buscando cámaras en la red (unos segundos)..."
   $busqueda = BuscarCamaras $red.Base
-  $icsee = @($busqueda.Camaras | Where-Object { $_.Tipo -eq "ICSee" })
-  $otras = @($busqueda.Camaras | Where-Object { $_.Tipo -ne "ICSee" })
-  if (-not $busqueda.Camaras.Count) {
+  $icsee = @($busqueda.Camaras)
+  if (-not $icsee.Count) {
     Mal "No encontré cámaras. Revisá que estén enchufadas y conectadas a ESTE WiFi (en ICSee tienen que verse en línea)."
     return
   }
   $i = 1
-  foreach ($c in $icsee) { Ok ("Cámara {0}: IP {1}   MAC {2}" -f $i, $c.Ip, $c.Mac); $i++ }
-  foreach ($c in $otras) { Aviso ("Otra cámara (no ICSee): IP {0}   MAC {1}   puertos {2} - esta herramienta no la configura" -f $c.Ip, $c.Mac, $c.Puertos) }
+  foreach ($c in $icsee) {
+    if ($c.Contesta) { Ok ("Cámara {0}: IP {1}   MAC {2}" -f $i, $c.Ip, $c.Mac) }
+    else { Aviso ("Cámara {0}: IP {1}   MAC {2}   - NO CONTESTA (hay que reiniciarla, ver abajo)" -f $i, $c.Ip, $c.Mac) }
+    $i++
+  }
+  if (@($icsee | Where-Object { -not $_.Contesta }).Count) {
+    Write-Host ""
+    Aviso "Las cámaras que no contestan están en la red pero ignoran a esta PC (se protegen si las"
+    Aviso "probaron mucho). Desenchufalas 10 segundos, esperá 1 minuto a que prendan y seguí."
+  }
   if ($SoloBuscar) { return }
-  if (-not $icsee.Count) { Mal "No hay cámaras ICSee para configurar."; return }
 
   # ---- 3. Panel (opcional) -------------------------------------------------------------------------
   Titulo "3. Panel de GuardiEl (opcional)"
@@ -593,6 +618,14 @@ function Principal {
     Write-Host ""
     Write-Host ("  --- Cámara {0} de {1}  (IP {2}, MAC {3}) ---" -f $n, $icsee.Count, $cam.Ip, $cam.Mac) -ForegroundColor Cyan
     $datos = $null
+    # Si no contestaba, se espera a que la reinicies antes de pedir los datos
+    $saltear = $false
+    while (-not (CamaraContesta $cam.Ip)) {
+      Aviso "Esta cámara no contesta. Desenchufala 10 segundos, enchufala y esperá ~1 minuto."
+      $r = Preguntar "Enter para volver a probar, o escribí S para saltearla"
+      if ($r -match "^[sS]") { $saltear = $true; break }
+    }
+    if ($saltear) { Aviso "Salteada."; $n++; continue }
     while ($true) {
       $usuario = Preguntar "Usuario de ICSee"
       if (-not $usuario) { Aviso "Salteada."; break }
