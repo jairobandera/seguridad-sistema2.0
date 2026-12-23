@@ -22,6 +22,10 @@ App del cliente ──► Backend (VPS) ──► go2rtc (VPS, interno) ──�
   tiene placa, en el panel se puede escribir una dirección a mano (DDNS o IP fija).
 - Solo el **admin** carga las cámaras. La **guardia** las ve únicamente si el admin lo habilita en esa casa.
 
+> **Atajo:** la herramienta `herramientas/instalar-camaras.cmd` hace sola los pasos 3 a 6 (encuentra las cámaras,
+> elige IP fijas y puertos, te da lo que va en el router y opcionalmente las carga en el panel). Ver
+> `herramientas/LEEME.md`.
+
 ## Índice
 1. [Servidor: go2rtc (se hace una sola vez)](#1-servidor-go2rtc-se-hace-una-sola-vez)
 2. [En tu PC (desarrollo)](#2-en-tu-pc-desarrollo)
