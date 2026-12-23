@@ -95,8 +95,17 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
     var b = v.buffered;
     if (!b.length) return;
     var fin = b.end(b.length - 1);
-    // En vivo: si quedó atrás (internet lento o app en pausa), salta al final
-    if (fin - v.currentTime > 2.5 || v.currentTime < b.start(0)) v.currentTime = Math.max(b.start(0), fin - 0.3);
+    var retraso = fin - v.currentTime;
+    // En vivo, lo más pegado posible: si quedó más de 1 s atrás salta al final; si quedó un poco atrás,
+    // reproduce un 15 % más rápido hasta alcanzarlo (no se nota y no corta la imagen)
+    if (retraso > 1 || v.currentTime < b.start(0)) {
+      v.currentTime = Math.max(b.start(0), fin - 0.15);
+      v.playbackRate = 1;
+    } else if (retraso > 0.4) {
+      v.playbackRate = 1.15;
+    } else {
+      v.playbackRate = 1;
+    }
     if (v.paused) v.play().catch(function () {});
     // No acumular video viejo en memoria
     if (fin - b.start(0) > 20) recortar(8);

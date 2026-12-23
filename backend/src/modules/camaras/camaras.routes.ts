@@ -16,6 +16,7 @@ import {
   crearPase,
   fotoCamara,
   olvidarCamara,
+  olvidarDireccionCasa,
   posicionesGuardadas,
   probarCamara,
   verificarAccesoCamaras,
@@ -187,6 +188,7 @@ adminCamaras.put("/casa/:casaId/ajustes", async (req, res) => {
     })
     .parse(req.body);
   if (!(await prisma.casa.findUnique({ where: { id: casaId } }))) throw noEncontrado("Casa no encontrada");
+  olvidarDireccionCasa(casaId);
   const casa = await prisma.casa.update({
     where: { id: casaId },
     data: datos,

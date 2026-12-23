@@ -6,7 +6,7 @@ import { prisma } from "../src/core/prisma";
 import { esIpv4Publica, ipDeConexion } from "../src/core/red";
 import { armarUrlRtsp, soloRuta } from "../src/modules/camaras/marcas";
 import { atributo, ClienteOnvif, elementos, horaCamara, reescribirDireccion, valorTag } from "../src/modules/camaras/onvif";
-import { destinoDe, direccionCasa } from "../src/modules/camaras/camaras.service";
+import { destinoDe, direccionCasa, olvidarDireccionCasa } from "../src/modules/camaras/camaras.service";
 import { armarPaquete, ClienteDvrip, comandoMovimiento, hashSofia, leerPaquetes } from "../src/modules/camaras/dvrip";
 import { app, auth, escenario, limpiarBase, vincularPlaca } from "./ayudas";
 
@@ -279,6 +279,7 @@ describe("API de cámaras", () => {
   it("el admin ve la configuración (sin la clave) y la IP pública de la placa", async () => {
     const { disp } = await vincularPlaca(e.casa.id, "C1C2C3D4E5F6");
     await prisma.dispositivo.update({ where: { id: disp.id }, data: { ipPublica: "190.135.74.194" } });
+    olvidarDireccionCasa(e.casa.id); // la dirección se guarda 30 s
     const r = await request(app).get(`/api/camaras/admin/casa/${e.casa.id}`).set(auth(e.t.admin));
     expect(r.status).toBe(200);
     expect(r.body.ajustes).toMatchObject({ guardiaVeCamaras: false, direccionPublica: null, ipPublicaPlaca: "190.135.74.194" });
@@ -360,6 +361,7 @@ describe("protocolo propio de ICSee (puerto 34567)", () => {
       recibidos.length = 0;
       expect((await c.info()).modelo).toBe("XM210_X2P");
       await c.mover(-0.5, 0, 0);
+      await c.mover(-0.5, 0, 0); // repetir la misma orden no se manda otra vez a la cámara
       await c.mover(0, 0.5, 0);
       await c.detener();
       await c.guardarPosicion(2);

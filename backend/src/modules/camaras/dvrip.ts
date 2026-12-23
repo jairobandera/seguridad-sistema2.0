@@ -118,12 +118,13 @@ export class ClienteDvrip {
   private latido: NodeJS.Timeout | null = null;
   private inactividad: NodeJS.Timeout | null = null;
   private ultimoMovimiento: string | null = null;
+  private ultimoEnvio = 0;
   private readonly timeoutMs: number;
   private readonly inactividadMs: number;
 
   constructor(private readonly o: OpcionesDvrip) {
     this.timeoutMs = o.timeoutMs ?? 6000;
-    this.inactividadMs = o.inactividadMs ?? 60_000;
+    this.inactividadMs = o.inactividadMs ?? 180_000;
   }
 
   private conectar(): Promise<void> {
@@ -290,18 +291,28 @@ export class ClienteDvrip {
     });
   }
 
+  /** Deja la conexión abierta y con sesión iniciada (al abrir el visor), así el primer giro no espera el login. */
+  async preparar(): Promise<void> {
+    await this.pedir(MENSAJES.KEEPALIVE, "KeepAlive");
+  }
+
   async mover(x: number, y: number, zoom: number): Promise<void> {
     const comando = comandoMovimiento(x, y, zoom);
     if (!comando) return this.detener();
+    // La cámara sigue girando sola hasta que le digan que frene: repetir la misma orden solo llena la fila
+    // (y la orden de frenar quedaría esperando detrás). Se refresca cada 4 s por las dudas.
+    if (comando === this.ultimoMovimiento && Date.now() - this.ultimoEnvio < 4000) return;
     // Si cambia de dirección sin soltar, primero se frena la anterior
     if (this.ultimoMovimiento && this.ultimoMovimiento !== comando) await this.ptz(this.ultimoMovimiento, PRESET_FRENAR);
     this.ultimoMovimiento = comando;
+    this.ultimoEnvio = Date.now();
     await this.ptz(comando, PRESET_EMPEZAR);
   }
 
   async detener(): Promise<void> {
     const comando = this.ultimoMovimiento ?? "DirectionUp";
     this.ultimoMovimiento = null;
+    this.ultimoEnvio = 0;
     await this.ptz(comando, PRESET_FRENAR);
   }
 

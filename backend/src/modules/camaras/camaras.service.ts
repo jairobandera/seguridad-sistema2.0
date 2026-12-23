@@ -63,7 +63,23 @@ export interface DireccionCasa {
  * Dirección pública de la casa: la que cargó el admin (DDNS o IP fija) o, si no hay, la IP desde la que se
  * conectó la placa por última vez. null = no se conoce (se usa la IP local: servidor en la misma red).
  */
+const direcciones = new Map<number, { dir: DireccionCasa | null; en: number }>();
+const DIRECCION_VIGENCIA_MS = 30_000;
+
+/** Al cambiar la dirección a mano en el panel. */
+export function olvidarDireccionCasa(casaId: number) {
+  direcciones.delete(casaId);
+}
+
 export async function direccionCasa(casaId: number): Promise<DireccionCasa | null> {
+  const guardada = direcciones.get(casaId);
+  if (guardada && Date.now() - guardada.en < DIRECCION_VIGENCIA_MS) return guardada.dir;
+  const dir = await buscarDireccionCasa(casaId);
+  direcciones.set(casaId, { dir, en: Date.now() });
+  return dir;
+}
+
+async function buscarDireccionCasa(casaId: number): Promise<DireccionCasa | null> {
   const casa = await prisma.casa.findUnique({ where: { id: casaId }, select: { direccionPublica: true } });
   if (casa?.direccionPublica) return { host: casa.direccionPublica, origen: "manual" };
   const placa = await prisma.dispositivo.findFirst({
@@ -284,7 +300,11 @@ function controlDvrip(cliente: ClienteDvrip): ControlGiro {
     detener: () => cliente.detener(),
     irA: (n) => cliente.irAPosicion(n),
     guardar: (n) => cliente.guardarPosicion(n),
-    guardadas: async () => null,
+    // La app lo pide al abrir el visor: se aprovecha para dejar la sesión con la cámara lista
+    guardadas: async () => {
+      await cliente.preparar();
+      return null;
+    },
   };
 }
 
