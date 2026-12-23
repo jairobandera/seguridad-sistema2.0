@@ -59,6 +59,9 @@ function FormCamara({ casaId, camara }: { casaId: number; camara: CamaraAdmin | 
   const [probando, setProbando] = useState(false);
   const [prueba, setPrueba] = useState<ResultadoPruebaCamara | null>(null);
   const [borrando, setBorrando] = useState(false);
+  const [borrandoAhora, setBorrandoAhora] = useState(false);
+  // Aviso de que salió bien (agregada / guardada / borrada); al cerrarlo se vuelve a la casa
+  const [listo, setListo] = useState<string | null>(null);
 
   // ICSee por el 34567: un solo puerto para video y giro
   const dvrip = marca === "ICSEE_DVRIP";
@@ -126,7 +129,7 @@ function FormCamara({ casaId, camara }: { casaId: number; camara: CamaraAdmin | 
       else await adminCamaras.editar(camara.id, d);
       qc.invalidateQueries({ queryKey: ["admin", "camaras", casaId] });
       qc.invalidateQueries({ queryKey: ["camaras"] });
-      router.back();
+      setListo(nueva ? `La cámara “${d.nombre}” se agregó correctamente.` : `Los cambios de “${d.nombre}” se guardaron correctamente.`);
     } catch (e) {
       setError(mensajeDeError(e));
     } finally {
@@ -136,14 +139,18 @@ function FormCamara({ casaId, camara }: { casaId: number; camara: CamaraAdmin | 
 
   const borrar = async () => {
     if (!camara) return;
+    setBorrandoAhora(true);
     try {
       await adminCamaras.borrar(camara.id);
       qc.invalidateQueries({ queryKey: ["admin", "camaras", casaId] });
       qc.invalidateQueries({ queryKey: ["camaras"] });
-      router.back();
+      setBorrando(false);
+      setListo(`La cámara “${camara.nombre}” se borró.`);
     } catch (e) {
       setError(mensajeDeError(e));
       setBorrando(false);
+    } finally {
+      setBorrandoAhora(false);
     }
   };
 
@@ -344,6 +351,11 @@ function FormCamara({ casaId, camara }: { casaId: number; camara: CamaraAdmin | 
         <Button mode="contained" onPress={guardar} loading={guardando} disabled={guardando}>
           {nueva ? "Agregar cámara" : "Guardar cambios"}
         </Button>
+        {!nueva ? (
+          <Button mode="outlined" icon="delete" textColor={colores.peligro} style={{ borderColor: colores.peligro }} onPress={() => setBorrando(true)}>
+            Borrar esta cámara
+          </Button>
+        ) : null}
       </ScrollView>
 
       <Portal>
@@ -353,9 +365,28 @@ function FormCamara({ casaId, camara }: { casaId: number; camara: CamaraAdmin | 
             <Text>La familia deja de verla. La cámara no se toca: se puede volver a agregar.</Text>
           </Dialog.Content>
           <Dialog.Actions>
-            <Button onPress={() => setBorrando(false)}>Cancelar</Button>
-            <Button textColor={colores.peligro} onPress={borrar}>
+            <Button onPress={() => setBorrando(false)} disabled={borrandoAhora}>
+              Cancelar
+            </Button>
+            <Button textColor={colores.peligro} onPress={borrar} loading={borrandoAhora} disabled={borrandoAhora}>
               Borrar
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+        <Dialog visible={!!listo} dismissable={false}>
+          <Dialog.Icon icon="check-circle" color={colores.ok} />
+          <Dialog.Title style={{ textAlign: "center" }}>Listo</Dialog.Title>
+          <Dialog.Content>
+            <Text style={{ textAlign: "center" }}>{listo}</Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button
+              onPress={() => {
+                setListo(null);
+                router.back();
+              }}
+            >
+              Aceptar
             </Button>
           </Dialog.Actions>
         </Dialog>

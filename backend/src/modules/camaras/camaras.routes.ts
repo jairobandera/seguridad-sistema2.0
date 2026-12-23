@@ -195,6 +195,27 @@ adminCamaras.put("/casa/:casaId/ajustes", async (req, res) => {
   res.json(casa);
 });
 
+/**
+ * No deja cargar dos veces la misma cámara en una casa (misma IP y puerto) ni dos cámaras con el mismo puerto
+ * del router (el router manda cada puerto a una sola cámara).
+ */
+async function verificarNoRepetida(
+  casaId: number,
+  d: { ipLocal: string; puertoRtsp: number; puertoRtspExterno: number | null; puertoOnvifExterno: number | null },
+  excluirId?: number,
+) {
+  const otras = await prisma.camara.findMany({ where: { casaId, ...(excluirId ? { NOT: { id: excluirId } } : {}) } });
+  const misma = otras.find((c) => c.ipLocal.toLowerCase() === d.ipLocal.toLowerCase() && c.puertoRtsp === d.puertoRtsp);
+  if (misma) throw new HttpError(409, "camara_repetida", `Esa cámara ya está cargada en esta casa (se llama "${misma.nombre}")`);
+  for (const puerto of [d.puertoRtspExterno, d.puertoOnvifExterno]) {
+    if (puerto === null) continue;
+    const usa = otras.find((c) => c.puertoRtspExterno === puerto || c.puertoOnvifExterno === puerto);
+    if (usa) {
+      throw new HttpError(409, "puerto_repetido", `El puerto ${puerto} del router ya lo usa la cámara "${usa.nombre}": cada cámara necesita el suyo`);
+    }
+  }
+}
+
 adminCamaras.post("/casa/:casaId", async (req, res) => {
   const casaId = leerId(req.params.casaId);
   const datos = esquemaCamara.parse(req.body);
@@ -204,6 +225,12 @@ adminCamaras.post("/casa/:casaId", async (req, res) => {
     throw new HttpError(400, "limite_camaras", `Una casa puede tener hasta ${MAX_CAMARAS_POR_CASA} cámaras`);
   }
   const m = marcaDe(datos.marca);
+  await verificarNoRepetida(casaId, {
+    ipLocal: datos.ipLocal,
+    puertoRtsp: datos.puertoRtsp ?? m.puertoRtsp,
+    puertoRtspExterno: datos.puertoRtspExterno ?? null,
+    puertoOnvifExterno: datos.puertoOnvifExterno ?? null,
+  });
   const camara = await prisma.camara.create({
     data: {
       casaId,
@@ -230,6 +257,16 @@ adminCamaras.put("/:id", async (req, res) => {
   const actual = await prisma.camara.findUnique({ where: { id } });
   if (!actual) throw noEncontrado("Cámara no encontrada");
   const dvrip = esDvrip(datos.marca ?? actual.marca);
+  await verificarNoRepetida(
+    actual.casaId,
+    {
+      ipLocal: datos.ipLocal ?? actual.ipLocal,
+      puertoRtsp: datos.puertoRtsp ?? actual.puertoRtsp,
+      puertoRtspExterno: datos.puertoRtspExterno === undefined ? actual.puertoRtspExterno : datos.puertoRtspExterno,
+      puertoOnvifExterno: datos.puertoOnvifExterno === undefined ? actual.puertoOnvifExterno : datos.puertoOnvifExterno,
+    },
+    id,
+  );
   const camara = await prisma.camara.update({
     where: { id },
     data: { ...datosParaBase(datos), ...(datos.puertoOnvif === null && !dvrip ? { tienePtz: false } : {}) },

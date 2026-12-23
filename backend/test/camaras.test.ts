@@ -202,6 +202,24 @@ describe("API de cámaras", () => {
     expect(fila.passwordEnc).not.toContain("secreta123");
   });
 
+  it("no deja cargar la misma cámara dos veces ni repetir el puerto del router", async () => {
+    const repetida = await request(app).post(`/api/camaras/admin/casa/${e.casa.id}`).set(auth(e.t.admin)).send({ ...nueva(), nombre: "Otra" });
+    expect(repetida.status).toBe(409);
+    expect(repetida.body.error).toBe("camara_repetida");
+    const base = { nombre: "Garage", marca: "ICSEE_DVRIP", ipLocal: "192.168.1.52", usuario: "u", password: "p" };
+    const a = await request(app).post(`/api/camaras/admin/casa/${e.casa.id}`).set(auth(e.t.admin)).send({ ...base, puertoRtspExterno: 34562 });
+    expect(a.status).toBe(201);
+    const b = await request(app)
+      .post(`/api/camaras/admin/casa/${e.casa.id}`)
+      .set(auth(e.t.admin))
+      .send({ ...base, ipLocal: "192.168.1.53", puertoRtspExterno: 34562 });
+    expect(b.status).toBe(409);
+    expect(b.body.error).toBe("puerto_repetido");
+    // Editarse a sí misma con sus mismos datos no cuenta como repetida
+    expect((await request(app).put(`/api/camaras/admin/${a.body.id}`).set(auth(e.t.admin)).send({ ...base, puertoRtspExterno: 34562 })).status).toBe(200);
+    await request(app).delete(`/api/camaras/admin/${a.body.id}`).set(auth(e.t.admin));
+  });
+
   it("valida los datos (sin http:// en la IP)", async () => {
     const r = await request(app)
       .post(`/api/camaras/admin/casa/${e.casa.id}`)

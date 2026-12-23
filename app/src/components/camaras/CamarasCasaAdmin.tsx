@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { View } from "react-native";
-import { Button, Card, HelperText, IconButton, List, Switch, Text } from "react-native-paper";
+import { Button, Card, Dialog, HelperText, IconButton, List, Portal, Switch, Text } from "react-native-paper";
 import { router } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { adminCamaras } from "@/api/endpoints";
 import { mensajeDeError } from "@/api/cliente";
 import { Campo } from "@/components/Campo";
+import type { CamaraAdmin } from "@/api/tipos";
+import { colores } from "@/tema";
 import { abrirCamara } from "./ListaCamaras";
 
 /** Tarjeta "Cámaras" dentro de una casa en el panel admin: lista, agregar, permiso de la guardia y dirección. */
@@ -15,6 +17,26 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
   const [direccion, setDireccion] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
+  const [aBorrar, setABorrar] = useState<CamaraAdmin | null>(null);
+  const [borrando, setBorrando] = useState(false);
+  const [aviso, setAviso] = useState<string | null>(null);
+
+  const borrar = async () => {
+    if (!aBorrar) return;
+    setBorrando(true);
+    setError(null);
+    try {
+      await adminCamaras.borrar(aBorrar.id);
+      await qc.invalidateQueries({ queryKey: ["admin", "camaras", casaId] });
+      qc.invalidateQueries({ queryKey: ["camaras"] });
+      setAviso(`La cámara “${aBorrar.nombre}” se borró.`);
+    } catch (e) {
+      setError(mensajeDeError(e));
+    } finally {
+      setBorrando(false);
+      setABorrar(null);
+    }
+  };
 
   const ajustar = async (d: { direccionPublica?: string | null; guardiaVeCamaras?: boolean }) => {
     setGuardando(true);
@@ -62,6 +84,7 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
                 accessibilityLabel="Editar"
                 onPress={() => router.push({ pathname: "/admin/camara/[id]", params: { id: String(c.id), casaId: String(casaId) } })}
               />
+              <IconButton icon="delete" iconColor={colores.peligro} accessibilityLabel="Borrar" onPress={() => setABorrar(c)} />
             </View>
           )}
         />
@@ -98,6 +121,11 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
               Guardar dirección
             </Button>
           ) : null}
+          {aviso ? (
+            <HelperText type="info" style={{ paddingHorizontal: 0, color: colores.ok }}>
+              ✓ {aviso}
+            </HelperText>
+          ) : null}
           <HelperText type="error" visible={!!error} style={{ paddingHorizontal: 0 }}>
             {error}
           </HelperText>
@@ -111,6 +139,26 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
           Agregar cámara
         </Button>
       </Card.Actions>
+
+      <Portal>
+        <Dialog visible={!!aBorrar} onDismiss={() => !borrando && setABorrar(null)}>
+          <Dialog.Title>¿Borrar “{aBorrar?.nombre}”?</Dialog.Title>
+          <Dialog.Content>
+            <Text>
+              {aBorrar?.ipLocal} · puerto {aBorrar?.puertoRtspExterno ?? aBorrar?.puertoRtsp}. La familia deja de verla. La cámara no se toca: se
+              puede volver a agregar.
+            </Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setABorrar(null)} disabled={borrando}>
+              Cancelar
+            </Button>
+            <Button textColor={colores.peligro} onPress={() => void borrar()} loading={borrando} disabled={borrando}>
+              Borrar
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
     </Card>
   );
 }
