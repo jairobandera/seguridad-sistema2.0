@@ -6,7 +6,8 @@ import { HttpError, noEncontrado, prohibido } from "../../core/errores";
 import { UsuarioToken } from "../../core/auth/tokens";
 import { verificarAccesoCasa } from "../../core/auth/acceso";
 import { ClienteOnvif, ErrorOnvif } from "./onvif";
-import { armarUrlRtsp, Calidad, marcaDe } from "./marcas";
+import { ClienteDvrip, ErrorDvrip } from "./dvrip";
+import { armarUrlRtsp, Calidad, esDvrip, marcaDe } from "./marcas";
 import { fotoStream, go2rtcConfigurado, nombreStream, probarRtsp, registrarStream, borrarStream } from "./go2rtc";
 
 /** Lo mínimo para conectarse a una cámara (sirve también para probar una que todavía no se guardó). */
@@ -108,9 +109,24 @@ function clienteOnvif(c: ConfigCamara, d: Destino): ClienteOnvif {
   return cliente;
 }
 
-/** Errores de ONVIF como errores de la API con un mensaje para la app. */
+// Protocolo propio de ICSee (puerto 34567): una conexión por cámara que queda abierta un rato
+const clientesDvrip = new Map<number, { clave: string; cliente: ClienteDvrip }>();
+
+function clienteDvrip(c: ConfigCamara, d: Destino): ClienteDvrip {
+  const opciones = { host: d.host, puerto: d.puertoRtsp, usuario: c.usuario, password: c.password };
+  if (!c.id) return new ClienteDvrip({ ...opciones, inactividadMs: 5000 });
+  const clave = JSON.stringify(opciones);
+  const previo = clientesDvrip.get(c.id);
+  if (previo?.clave === clave) return previo.cliente;
+  previo?.cliente.cerrar();
+  const cliente = new ClienteDvrip(opciones);
+  clientesDvrip.set(c.id, { clave, cliente });
+  return cliente;
+}
+
+/** Errores de ONVIF o del protocolo ICSee como errores de la API con un mensaje para la app. */
 export function errorHttpOnvif(err: unknown): unknown {
-  if (!(err instanceof ErrorOnvif)) return err;
+  if (!(err instanceof ErrorOnvif) && !(err instanceof ErrorDvrip)) return err;
   const status = err.codigo === "sin_conexion" ? 504 : err.codigo === "sin_ptz" ? 400 : 502;
   return new HttpError(status, `camara_${err.codigo}`, err.message);
 }
@@ -128,11 +144,11 @@ async function conOnvif<T>(fn: () => Promise<T>): Promise<T> {
 // ---------------------------------------------------------------------------
 const rutasOnvif = new Map<string, string>();
 
-/** Dirección RTSP con la que go2rtc trae el video. */
+/** Dirección (RTSP o dvrip://) con la que go2rtc trae el video. */
 export async function urlVideo(c: ConfigCamara, d: Destino): Promise<string> {
   const m = marcaDe(c.marca);
   let ruta = c.rutaRtsp;
-  if (!ruta && !m.ruta) {
+  if (!ruta && !m.ruta && m.protocolo === "rtsp") {
     // Marca sin ruta conocida: se la pedimos a la cámara por ONVIF (una vez)
     const clave = `${c.id ?? "nueva"}|${d.host}|${d.puertoOnvif}|${c.calidad}|${c.usuario}`;
     ruta = rutasOnvif.get(clave) ?? null;
@@ -179,6 +195,8 @@ export async function fotoCamara(camara: Camara): Promise<Buffer> {
 /** Al cambiar o borrar una cámara: se olvida todo lo guardado de ella. */
 export async function olvidarCamara(camaraId: number, borrarDeGo2rtc = false) {
   clientes.delete(camaraId);
+  clientesDvrip.get(camaraId)?.cliente.cerrar();
+  clientesDvrip.delete(camaraId);
   fotos.delete(camaraId);
   for (const k of rutasOnvif.keys()) if (k.startsWith(`${camaraId}|`)) rutasOnvif.delete(k);
   if (borrarDeGo2rtc) await borrarStream(nombreStream(camaraId));
@@ -250,10 +268,57 @@ const frenos = new Map<number, NodeJS.Timeout>();
 
 const nombrePosicion = (n: number) => `GuardiEl ${n}`;
 
-export async function controlarCamara(camara: Camara, a: AccionPtz): Promise<void> {
+/** Lo que sabe hacer el control de giro, sea por ONVIF o por el protocolo propio de ICSee. */
+interface ControlGiro {
+  mover(x: number, y: number, zoom: number): Promise<void>;
+  detener(): Promise<void>;
+  irA(n: number): Promise<void>;
+  guardar(n: number): Promise<void>;
+  /** null = la cámara no informa cuáles hay guardadas */
+  guardadas(): Promise<number[] | null>;
+}
+
+function controlDvrip(cliente: ClienteDvrip): ControlGiro {
+  return {
+    mover: (x, y, zoom) => cliente.mover(x, y, zoom),
+    detener: () => cliente.detener(),
+    irA: (n) => cliente.irAPosicion(n),
+    guardar: (n) => cliente.guardarPosicion(n),
+    guardadas: async () => null,
+  };
+}
+
+function controlOnvif(cliente: ClienteOnvif): ControlGiro {
+  const buscar = async (n: number) => (await cliente.presets()).find((x) => x.nombre === nombrePosicion(n));
+  return {
+    mover: (x, y, zoom) => cliente.mover(x, y, zoom, 2),
+    detener: () => cliente.detener(),
+    irA: async (n) => {
+      const p = await buscar(n);
+      if (!p) throw new HttpError(404, "sin_posicion", `La posición ${n} todavía no está guardada`);
+      await cliente.irAPreset(p.token);
+    },
+    guardar: async (n) => {
+      await cliente.guardarPreset(nombrePosicion(n), (await buscar(n))?.token);
+    },
+    guardadas: async () =>
+      (await cliente.presets())
+        .map((p) => /^GuardiEl (\d)$/.exec(p.nombre ?? "")?.[1])
+        .filter((n): n is string => !!n)
+        .map(Number)
+        .sort((a, b) => a - b),
+  };
+}
+
+async function controlDe(camara: Camara): Promise<ControlGiro> {
   if (!camara.tienePtz) throw new HttpError(400, "sin_ptz", "Esta cámara no se puede girar");
   const c = configDe(camara);
-  const cliente = clienteOnvif(c, destinoDe(c, await direccionCasa(camara.casaId)));
+  const d = destinoDe(c, await direccionCasa(camara.casaId));
+  return esDvrip(c.marca) ? controlDvrip(clienteDvrip(c, d)) : controlOnvif(clienteOnvif(c, d));
+}
+
+export async function controlarCamara(camara: Camara, a: AccionPtz): Promise<void> {
+  const control = await controlDe(camara);
   const frenoPrevio = frenos.get(camara.id);
   if (frenoPrevio) clearTimeout(frenoPrevio);
   frenos.delete(camara.id);
@@ -261,43 +326,31 @@ export async function controlarCamara(camara: Camara, a: AccionPtz): Promise<voi
   await conOnvif(async () => {
     switch (a.accion) {
       case "mover": {
-        await cliente.mover(a.x, a.y, a.zoom, 2);
+        await control.mover(a.x, a.y, a.zoom);
         frenos.set(
           camara.id,
           setTimeout(() => {
             frenos.delete(camara.id);
-            cliente.detener().catch((err) => logger.warn({ err: String(err), camaraId: camara.id }, "Cámara: no se pudo frenar"));
+            control.detener().catch((err) => logger.warn({ err: String(err), camaraId: camara.id }, "Cámara: no se pudo frenar"));
           }, FRENO_MS),
         );
         return;
       }
       case "detener":
-        return cliente.detener();
-      case "ir": {
-        const p = (await cliente.presets()).find((x) => x.nombre === nombrePosicion(a.posicion));
-        if (!p) throw new HttpError(404, "sin_posicion", `La posición ${a.posicion} todavía no está guardada`);
-        return cliente.irAPreset(p.token);
-      }
-      case "guardar": {
-        const p = (await cliente.presets()).find((x) => x.nombre === nombrePosicion(a.posicion));
-        await cliente.guardarPreset(nombrePosicion(a.posicion), p?.token);
-        return;
-      }
+        return control.detener();
+      case "ir":
+        return control.irA(a.posicion);
+      case "guardar":
+        return control.guardar(a.posicion);
     }
   });
 }
 
-/** Posiciones guardadas (1 a 8) de una cámara. */
-export async function posicionesGuardadas(camara: Camara): Promise<number[]> {
+/** Posiciones guardadas (1 a 8) de una cámara. null = la cámara no lo informa (ICSee por el 34567). */
+export async function posicionesGuardadas(camara: Camara): Promise<number[] | null> {
   if (!camara.tienePtz) return [];
-  const c = configDe(camara);
-  const cliente = clienteOnvif(c, destinoDe(c, await direccionCasa(camara.casaId)));
-  const presets = await conOnvif(() => cliente.presets());
-  return presets
-    .map((p) => /^GuardiEl (\d)$/.exec(p.nombre ?? "")?.[1])
-    .filter((n): n is string => !!n)
-    .map(Number)
-    .sort((a, b) => a - b);
+  const control = await controlDe(camara);
+  return conOnvif(() => control.guardadas());
 }
 
 // ---------------------------------------------------------------------------
@@ -312,6 +365,7 @@ export interface ResultadoPrueba {
 
 export async function probarCamara(c: ConfigCamara, casaId: number): Promise<ResultadoPrueba> {
   const d = destinoDe(c, await direccionCasa(casaId));
+  if (esDvrip(c.marca)) return probarDvrip(c, d);
 
   const [video, control] = await Promise.all([
     probarRtsp(d.host, d.puertoRtsp),
@@ -348,5 +402,46 @@ export async function probarCamara(c: ConfigCamara, casaId: number): Promise<Res
       await borrarStream(nombre);
     }
   }
+  return { destino: d, video, imagen, control };
+}
+
+/** Imagen real por go2rtc (prueba usuario, clave y que el video llegue). null si go2rtc no está configurado. */
+async function probarImagen(c: ConfigCamara, d: Destino): Promise<ResultadoPrueba["imagen"]> {
+  if (!go2rtcConfigurado()) return null;
+  const nombre = `prueba_${tokenAleatorio(6)}`;
+  try {
+    await registrarStream(nombre, await urlVideo({ ...c, id: undefined }, d), true);
+    await fotoStream(nombre, 15_000);
+    return { ok: true, mensaje: "Llega imagen de la cámara" };
+  } catch (err) {
+    const e = errorHttpOnvif(err);
+    return {
+      ok: false,
+      mensaje:
+        e instanceof HttpError && e.codigo !== "sin_imagen" ? e.message : "No llegó imagen: revisá el usuario y la contraseña",
+    };
+  } finally {
+    await borrarStream(nombre);
+  }
+}
+
+/** ICSee por el 34567: el mismo puerto sirve para el video y el giro; el inicio de sesión prueba las dos cosas. */
+async function probarDvrip(c: ConfigCamara, d: Destino): Promise<ResultadoPrueba> {
+  const cliente = new ClienteDvrip({ host: d.host, puerto: d.puertoRtsp, usuario: c.usuario, password: c.password, inactividadMs: 2000 });
+  let video: ResultadoPrueba["video"];
+  let control: ResultadoPrueba["control"];
+  try {
+    const i = await cliente.info();
+    video = { ok: true, mensaje: "La cámara responde y aceptó el usuario y la contraseña" };
+    control = { ok: true, mensaje: "Control conectado (giro por el protocolo de ICSee)", ...i, ptz: true };
+  } catch (err) {
+    const sinConexion = err instanceof ErrorDvrip && err.codigo === "sin_conexion";
+    const mensaje = err instanceof Error ? err.message : "Error con la cámara";
+    video = sinConexion ? { ok: false, mensaje } : { ok: true, mensaje: "La cámara responde" };
+    control = { ok: false, mensaje };
+  } finally {
+    cliente.cerrar();
+  }
+  const imagen = video.ok && control.ok ? await probarImagen(c, d) : null;
   return { destino: d, video, imagen, control };
 }

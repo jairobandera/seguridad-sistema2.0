@@ -12,7 +12,9 @@ import { colores } from "@/tema";
 
 /** Lo que se conoce de cada marca (igual que backend/src/modules/camaras/marcas.ts). */
 const MARCAS: { codigo: CodigoMarca; nombre: string; rtsp: number; onvif: number | null; usuario: string }[] = [
-  { codigo: "ICSEE", nombre: "Testigo / ICSee", rtsp: 554, onvif: 8899, usuario: "admin" },
+  // ICSee nuevas (Testigo T889): solo puerto 34567, video y giro por ahí
+  { codigo: "ICSEE_DVRIP", nombre: "Testigo / ICSee", rtsp: 34567, onvif: null, usuario: "" },
+  { codigo: "ICSEE", nombre: "ICSee con RTSP/ONVIF", rtsp: 554, onvif: 8899, usuario: "admin" },
   { codigo: "HIKVISION", nombre: "Hikvision / Ezviz", rtsp: 554, onvif: 80, usuario: "admin" },
   { codigo: "DAHUA", nombre: "Dahua / Imou", rtsp: 554, onvif: 80, usuario: "admin" },
   { codigo: "TAPO", nombre: "TP-Link Tapo", rtsp: 554, onvif: 2020, usuario: "" },
@@ -37,14 +39,14 @@ function FormCamara({ casaId, camara }: { casaId: number; camara: CamaraAdmin | 
   const qc = useQueryClient();
   const tema = useTheme();
   const [nombre, setNombre] = useState(camara?.nombre ?? "");
-  const [marca, setMarca] = useState<CodigoMarca>(camara?.marca ?? "ICSEE");
+  const [marca, setMarca] = useState<CodigoMarca>(camara?.marca ?? "ICSEE_DVRIP");
   const [ipLocal, setIpLocal] = useState(camara?.ipLocal ?? "192.168.1.");
-  const [usuario, setUsuario] = useState(camara?.usuario ?? "admin");
+  const [usuario, setUsuario] = useState(camara?.usuario ?? "");
   const [password, setPassword] = useState("");
   const [cambiarPassword, setCambiarPassword] = useState(nueva);
   const [verPassword, setVerPassword] = useState(false);
-  const [puertoRtsp, setPuertoRtsp] = useState(texto(camara?.puertoRtsp ?? 554));
-  const [puertoOnvif, setPuertoOnvif] = useState(texto(camara ? camara.puertoOnvif : 8899));
+  const [puertoRtsp, setPuertoRtsp] = useState(texto(camara?.puertoRtsp ?? 34567));
+  const [puertoOnvif, setPuertoOnvif] = useState(texto(camara ? camara.puertoOnvif : null));
   const [rtspExterno, setRtspExterno] = useState(texto(camara?.puertoRtspExterno));
   const [onvifExterno, setOnvifExterno] = useState(texto(camara?.puertoOnvifExterno));
   const [rutaRtsp, setRutaRtsp] = useState(camara?.rutaRtsp ?? "");
@@ -58,21 +60,27 @@ function FormCamara({ casaId, camara }: { casaId: number; camara: CamaraAdmin | 
   const [prueba, setPrueba] = useState<ResultadoPruebaCamara | null>(null);
   const [borrando, setBorrando] = useState(false);
 
+  // ICSee por el 34567: un solo puerto para video y giro
+  const dvrip = marca === "ICSEE_DVRIP";
+  const puedeGirar = dvrip || !!puertoOnvif.trim();
+
   const elegirMarca = (m: (typeof MARCAS)[number]) => {
     setMarca(m.codigo);
     setPuertoRtsp(String(m.rtsp));
     setPuertoOnvif(texto(m.onvif));
     if (nueva) setUsuario(m.usuario);
-    if (m.onvif === null) setTienePtz(false);
+    if (m.onvif === null && m.codigo !== "ICSEE_DVRIP") setTienePtz(false);
+    if (m.codigo === "ICSEE_DVRIP") setTienePtz(true);
   };
 
   /** Arma los datos o devuelve un error para mostrar. */
   const datos = (): DatosCamara | string => {
     if (!nombre.trim()) return "Poné un nombre (por ejemplo: Patio)";
     if (!ipLocal.trim() || /[/\s]/.test(ipLocal)) return "Escribí la IP de la cámara, por ejemplo 192.168.1.51";
-    const puertos = [puertoRtsp, puertoOnvif, rtspExterno, onvifExterno].map(numeroONull);
+    const puertos = [puertoRtsp, dvrip ? "" : puertoOnvif, rtspExterno, dvrip ? "" : onvifExterno].map(numeroONull);
     if (puertos.some((p) => p !== null && (!Number.isInteger(p) || p < 1 || p > 65535))) return "Algún puerto no es válido (1 a 65535)";
     if (puertos[0] === null) return "Falta el puerto de video de la cámara";
+    if (dvrip && !usuario.trim()) return "Falta el usuario: en ICSee → Acerca del dispositivo → “Nombre de inicio de sesión”";
     if (marca === "RTSP" && !rutaRtsp.trim()) return "Para “Solo video” escribí la ruta del video (en Opciones avanzadas)";
     return {
       nombre: nombre.trim(),
@@ -86,7 +94,7 @@ function FormCamara({ casaId, camara }: { casaId: number; camara: CamaraAdmin | 
       puertoOnvifExterno: puertos[3],
       rutaRtsp: rutaRtsp.trim() || null,
       calidad,
-      tienePtz: puertos[1] === null ? false : tienePtz,
+      tienePtz: puedeGirar ? tienePtz : false,
       activa,
     };
   };
@@ -201,10 +209,35 @@ function FormCamara({ casaId, camara }: { casaId: number; camara: CamaraAdmin | 
             </Button>
           )}
         </View>
-        {marca === "ICSEE" ? (
-          <HelperText type="info">Testigo/ICSee: el usuario es “admin” y la clave es la de la cámara en ICSee (vacía si nunca la cambiaste).</HelperText>
+        {dvrip ? (
+          <HelperText type="info">
+            En ICSee: cámara → ⚙️ → Acerca del dispositivo. Usuario = “Nombre de inicio de sesión” (ej. mjua); contraseña = “Contraseña del dispositivo”.
+          </HelperText>
+        ) : marca === "ICSEE" ? (
+          <HelperText type="info">ICSee con RTSP/ONVIF: el usuario suele ser “admin” y la clave es la de la cámara en ICSee.</HelperText>
         ) : null}
 
+        {dvrip ? (
+          <Card mode="outlined">
+            <Card.Title title="Puerto" subtitle="El mismo de la regla del router" />
+            <Card.Content style={{ gap: 8 }}>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Campo label="En la cámara" mode="outlined" keyboardType="number-pad" value={puertoRtsp} onChangeText={setPuertoRtsp} style={{ flex: 1 }} />
+                <Campo
+                  label="En el router (ej. 34561)"
+                  mode="outlined"
+                  keyboardType="number-pad"
+                  value={rtspExterno}
+                  onChangeText={setRtspExterno}
+                  style={{ flex: 1 }}
+                />
+              </View>
+              <HelperText type="info" style={{ paddingHorizontal: 0 }}>
+                Una sola regla por cámara (video y giro van juntos): cámara 1 → 34561, cámara 2 → 34562, cámara 3 → 34563. En la cámara siempre es 34567.
+              </HelperText>
+            </Card.Content>
+          </Card>
+        ) : (
         <Card mode="outlined">
           <Card.Title title="Puertos" subtitle="Los mismos de las reglas del router" />
           <Card.Content style={{ gap: 8 }}>
@@ -231,6 +264,7 @@ function FormCamara({ casaId, camara }: { casaId: number; camara: CamaraAdmin | 
             </HelperText>
           </Card.Content>
         </Card>
+        )}
 
         <Text variant="titleMedium">Calidad del video</Text>
         <SegmentedButtons
@@ -249,7 +283,7 @@ function FormCamara({ casaId, camara }: { casaId: number; camara: CamaraAdmin | 
               “Probar conexión” lo detecta solo
             </Text>
           </View>
-          <Switch value={tienePtz && !!puertoOnvif.trim()} onValueChange={setTienePtz} disabled={!puertoOnvif.trim()} />
+          <Switch value={tienePtz && puedeGirar} onValueChange={setTienePtz} disabled={!puedeGirar} />
         </View>
         {!nueva ? (
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
@@ -288,11 +322,11 @@ function FormCamara({ casaId, camara }: { casaId: number; camara: CamaraAdmin | 
               {filaPrueba(`Video (puerto ${prueba.destino.puertoRtsp})`, prueba.video)}
               {filaPrueba("Imagen", prueba.imagen)}
               {filaPrueba(
-                `Giro (puerto ${prueba.destino.puertoOnvif ?? "—"})`,
+                dvrip ? "Control de giro" : `Giro (puerto ${prueba.destino.puertoOnvif ?? "—"})`,
                 prueba.control,
                 [prueba.control?.fabricante, prueba.control?.modelo].filter(Boolean).join(" ") || undefined,
               )}
-              {!prueba.imagen && prueba.video.ok ? (
+              {!prueba.imagen && prueba.video.ok && (prueba.control?.ok ?? true) ? (
                 <HelperText type="info" style={{ paddingHorizontal: 0 }}>
                   El servidor todavía no tiene go2rtc: no se puede comprobar la imagen ni la clave del video.
                 </HelperText>

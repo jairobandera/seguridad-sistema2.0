@@ -248,7 +248,7 @@ export interface EstadoSistema {
 }
 
 // Cámaras IP
-export type CodigoMarca = "ICSEE" | "HIKVISION" | "DAHUA" | "TAPO" | "ONVIF" | "RTSP";
+export type CodigoMarca = "ICSEE_DVRIP" | "ICSEE" | "HIKVISION" | "DAHUA" | "TAPO" | "ONVIF" | "RTSP";
 export type CalidadCamara = "ALTA" | "BAJA";
 
 /** Lo que ve el cliente (sin datos de conexión). */

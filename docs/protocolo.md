@@ -288,6 +288,11 @@ Admin (`/api/camaras/admin/…`): `GET casa/:casaId` → `{ajustes:{direccionPub
 (`password`: sin mandar = no cambia, `""` = sin clave; se guarda cifrada y nunca se devuelve),
 `POST probar` `{...datos, casaId, camaraId?}` → `{destino, video, imagen, control}`.
 
+Marca `ICSEE_DVRIP` (Testigo T889 y otras ICSee nuevas, sin RTSP ni ONVIF): video y giro por el protocolo propio de
+Xiongmai en un solo puerto (34567, guardado en `puertoRtsp`; `puertoOnvif` = null). El video lo trae go2rtc con
+`dvrip://usuario:clave@host:puerto?channel=0&subtype=0|1` y el giro va por `OPPTZControl` (backend/src/modules/camaras/dvrip.ts).
+`GET /api/camaras/:id/posiciones` devuelve `posiciones: null` en estas cámaras (no informan cuáles hay guardadas).
+
 Dirección de la casa para llegar a las cámaras: `Casa.direccionPublica` (a mano) o, si no hay, `Dispositivo.ipPublica`
 (IPv4 pública desde la que se conectó la placa por MQTT; las privadas no se guardan). Con dirección pública se usan los
 puertos externos (abiertos en el router); sin ella, la IP local y los puertos de la cámara (servidor en la misma red).

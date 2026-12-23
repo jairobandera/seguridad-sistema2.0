@@ -4,10 +4,14 @@ Con esta guía se suman cámaras IP a una casa. La familia las ve en vivo y las 
 app. Están pensadas para las **Testigo T889** (app ICSee), pero sirve cualquier cámara con **RTSP** (video) y, para
 girar, **ONVIF**.
 
+> **Testigo T889 (y otras ICSee nuevas):** traen cerrados RTSP y ONVIF y solo abren el puerto **34567** (el protocolo
+> propio de ICSee). El sistema habla ese protocolo: el video y el giro van por ese único puerto. En el panel se elige
+> la marca **"Testigo / ICSee"**.
+
 ```
-App del cliente ──► Backend (VPS) ──► go2rtc (VPS, interno) ──► Router de la casa (puertos abiertos) ──► Cámaras
+App del cliente ──► Backend (VPS) ──► go2rtc (VPS, interno) ──► Router de la casa (puerto abierto) ──► Cámaras
                      │
-                     └── giro y zoom (ONVIF) ──────────────────► Router de la casa ──────────────────────► Cámaras
+                     └── giro y zoom ─────────────────────────► Router de la casa ────────────────────► Cámaras
 ```
 
 - **go2rtc** (gratis, https://github.com/AlexxIT/go2rtc) toma el video de la cámara y lo entrega en un formato que el
@@ -60,8 +64,8 @@ App del cliente ──► Backend (VPS) ──► go2rtc (VPS, interno) ──�
 >    `20261219120000_camaras` (tabla Camara rehecha, columnas nuevas en Casa y Dispositivo).
 > 4. Que el proxy que tenga delante el backend deje pasar **WebSockets** en la ruta `/api/camaras/video` (igual que
 >    ya pasan `/mqtt` y `/socket.io`).
-> 5. Que la VPS pueda **salir** por TCP a los puertos que se abren en los routers de las casas (5541–5549 y
->    8891–8899). Normalmente ya puede: el firewall solo frena lo que entra.
+> 5. Que la VPS pueda **salir** por TCP a los puertos que se abren en los routers de las casas (34561–34569 para las
+>    ICSee; 5541–5549 y 8891–8899 para otras marcas). Normalmente ya puede: el firewall solo frena lo que entra.
 > 6. Decirme la **IP pública de la VPS** (va en el router de cada casa, para que solo el servidor entre a las cámaras).
 
 **Cómo saber que quedó bien:** en el panel admin, dentro de una casa, la tarjeta **Cámaras** ya **no** muestra el
@@ -107,37 +111,55 @@ Abrir puertos solo funciona si la casa tiene **IP pública** (sin CGNAT).
 
 ---
 
-## 4. En cada casa: configurar las cámaras en ICSee
+## 4. En cada casa: preparar las cámaras
 
-Para cada cámara, en la app **ICSee**:
-1. **IP fija**: entrá a la cámara → ⚙️ **Configuración** → **Red** (o "Configuración de red") → apagá DHCP y poné una
-   IP fija con el mismo comienzo que el router. Por ejemplo:
-   - Cámara 1: `192.168.1.51`
-   - Cámara 2: `192.168.1.52`
-   - Cámara 3: `192.168.1.53`
+### 4.1 Usuario y contraseña de cada cámara
+En **ICSee**: entrá a la cámara → ⚙️ → **Acerca del dispositivo**:
+- **Nombre de inicio de sesión del dispositivo** = el **usuario** (cada cámara tiene el suyo, por ejemplo `mjua`;
+  tocá el ojito para verlo).
+- **Contraseña del dispositivo** = la **contraseña**.
 
-   Si ICSee no lo permite, reservale la IP en el router (sección DHCP / reserva de IP).
-2. **Contraseña**: poné una contraseña a la cámara (⚙️ → **Contraseña** o "Gestión de usuarios"). El usuario es
-   `admin`. Anotala: se carga en el panel.
-3. **Video en H.264** (importante): ⚙️ → **Configuración de video** o "Codificación" → **H.264** (no H.265 ni H.265+).
-   Muchos celulares no reproducen H.265 en vivo.
-4. La Testigo T889 trae **ONVIF encendido en el puerto 8899**. Si tu modelo tiene la opción, verificá que esté
-   activado.
+Anotalos para cada cámara: se cargan en el panel (paso 6). No los mandes por chat.
+
+### 4.2 IP fija (que no cambie)
+ICSee no muestra la IP. Para encontrarla, en una PC conectada al mismo WiFi buscá los equipos de la red: las cámaras
+ICSee son las que tienen el **puerto 34567** abierto (o mirá la lista de equipos conectados del router: la cámara es
+la que desaparece si la desenchufás). Anotá su **IP** y su **MAC**.
+
+Después, en el router de Antel, **reservá esa IP** para la MAC de la cámara (sección **LAN / DHCP** → reserva o IP
+estática → MAC + IP). Por ejemplo:
+- Cámara 1: `192.168.1.51`
+- Cámara 2: `192.168.1.52`
+- Cámara 3: `192.168.1.53`
+
+Reiniciá la cámara para que tome la IP nueva.
+
+### 4.3 Formato de video
+Si ICSee tiene la opción (⚙️ → Configuración de video / Codificación), elegí **H.264**: algunos celulares no
+reproducen H.265 en vivo. Si no aparece la opción, se deja como está.
 
 ---
 
 ## 5. En cada casa: abrir los puertos del router
 
-Cada cámara necesita **2 reglas** (video y giro). En el router de Antel: **Reenvío de puertos** → **Crear nuevo**:
+### Testigo / ICSee (puerto 34567): **una regla por cámara**
+En el router de Antel: **Reenvío de puertos** → **Crear nuevo**:
 
+| Nombre | Protocolo | Dirección IP WAN Host | LAN Host | Puerto WAN | Puerto de LAN Host |
+|---|---|---|---|---|---|
+| cam1 | TCP | IP-DEL-VPS ~ IP-DEL-VPS | 192.168.1.51 | 34561 ~ 34561 | 34567 ~ 34567 |
+| cam2 | TCP | IP-DEL-VPS ~ IP-DEL-VPS | 192.168.1.52 | 34562 ~ 34562 | 34567 ~ 34567 |
+| cam3 | TCP | IP-DEL-VPS ~ IP-DEL-VPS | 192.168.1.53 | 34563 ~ 34563 | 34567 ~ 34567 |
+
+Para la cámara 4 en adelante: 34564, 34565, etc.
+
+### Otras marcas (RTSP + ONVIF): dos reglas por cámara
 | Nombre | Protocolo | Dirección IP WAN Host | LAN Host | Puerto WAN | Puerto de LAN Host |
 |---|---|---|---|---|---|
 | cam1-video | TCP | IP-DEL-VPS ~ IP-DEL-VPS | 192.168.1.51 | 5541 ~ 5541 | 554 ~ 554 |
 | cam1-giro | TCP | IP-DEL-VPS ~ IP-DEL-VPS | 192.168.1.51 | 8891 ~ 8891 | 8899 ~ 8899 |
-| cam2-video | TCP | IP-DEL-VPS ~ IP-DEL-VPS | 192.168.1.52 | 5542 ~ 5542 | 554 ~ 554 |
-| cam2-giro | TCP | IP-DEL-VPS ~ IP-DEL-VPS | 192.168.1.52 | 8892 ~ 8892 | 8899 ~ 8899 |
-| cam3-video | TCP | IP-DEL-VPS ~ IP-DEL-VPS | 192.168.1.53 | 5543 ~ 5543 | 554 ~ 554 |
-| cam3-giro | TCP | IP-DEL-VPS ~ IP-DEL-VPS | 192.168.1.53 | 8893 ~ 8893 | 8899 ~ 8899 |
+
+(cámara 2 → 5542 / 8892, etc.; el puerto de giro de adentro depende de la marca).
 
 En todas las reglas:
 - **Conexión WAN**: Auto.
@@ -147,8 +169,6 @@ En todas las reglas:
 **Dirección IP WAN Host** dice **desde qué IP de internet se puede entrar**. Con la IP del VPS en los dos lados,
 **solo tu servidor** llega a las cámaras y para el resto de internet esos puertos están cerrados. Si lo dejás en
 `0.0.0.0 ~ 0.0.0.0`, entra cualquiera: no conviene.
-
-Para la cámara 4 en adelante seguí la numeración: 5544/8894, 5545/8895, etc.
 
 **DDNS: no hace falta.** Dejalo en "Apagado". El servidor usa la IP de la casa que ve la placa.
 
@@ -161,14 +181,13 @@ Para la cámara 4 en adelante seguí la numeración: 5544/8894, 5545/8895, etc.
 2. Completá:
    - **Nombre**: Patio, Frente, Garage...
    - **Marca**: Testigo / ICSee (ya viene elegida).
-   - **IP de la cámara en la casa**: la del paso 4 (ej. `192.168.1.51`).
-   - **Usuario**: `admin`. **Contraseña**: la del paso 4.
-   - **Puertos en la cámara**: video `554`, giro `8899` (vienen puestos).
-   - **Puertos abiertos en el router**: los del paso 5 (cámara 1 → `5541` y `8891`).
+   - **IP de la cámara en la casa**: la del paso 4.2 (ej. `192.168.1.51`).
+   - **Usuario** y **Contraseña**: los del paso 4.1 (ej. usuario `mjua`).
+   - **Puerto**: en la cámara `34567` (viene puesto); en el router el del paso 5 (cámara 1 → `34561`).
 3. Tocá **Probar conexión**. Tiene que dar:
-   - ✅ **Video**: el puerto llega a la cámara.
-   - ✅ **Imagen**: llega imagen (prueba también el usuario y la contraseña).
-   - ✅ **Giro**: muestra el modelo y si la cámara gira. Si gira, el interruptor "La cámara gira" se prende solo.
+   - ✅ **Video**: la cámara responde y aceptó el usuario y la contraseña.
+   - ✅ **Imagen**: llega imagen (solo si go2rtc ya está instalado en el servidor).
+   - ✅ **Control de giro**: muestra el modelo de la cámara.
 4. **Agregar cámara**. La familia ya la ve en su pestaña **Cámaras**.
 5. **Guardia** (opcional): en la misma tarjeta, prendé **La guardia puede ver las cámaras** solo si querés que la
    guardia del barrio las vea en esa casa.
@@ -189,7 +208,9 @@ En la app, en el visor de cada cámara:
 | "Video: no se pudo conectar" | La regla del router (IP LAN y puertos), que la cámara tenga la IP fija, que la IP del VPS esté bien en "Dirección IP WAN Host", o que la casa tenga CGNAT (paso 3). |
 | Video ✅ pero "Imagen: no llegó" | Usuario o contraseña de la cámara. |
 | "La cámara rechazó el usuario o la contraseña" (giro) | La contraseña. Algunas cámaras también fallan si su hora está muy mal: corregila en ICSee. |
-| En la app: "Este celular no puede reproducir el formato..." | La cámara está en H.265: pasala a H.264 (paso 4.3). |
+| En la app: "Este celular no puede reproducir el formato..." | La cámara está en H.265: pasala a H.264 si ICSee lo permite (paso 4.3), o probá calidad **Baja**. |
+| "La cámara bloqueó el usuario por intentos fallidos" | Se probó varias veces con una clave mala: esperá unos minutos y revisá la contraseña. |
+| Probar el giro de una ICSee desde la PC (misma red) | En `backend`: `npx tsx scripts/probar-camara-icsee.ts IP USUARIO` (pide la contraseña al arrancar). |
 | La prueba dice "Conectando a 192.168.x.x (IP local)" en el servidor | La placa de esa casa todavía no se conectó (no se conoce la IP pública) o está en la misma red que el servidor. Esperá a que la placa se conecte, o cargá la dirección a mano en la tarjeta Cámaras. |
 | Se cambió la IP de la casa | No hay que hacer nada: el servidor toma la nueva cuando la placa se reconecta. |
 | El video tarda o se corta | Probá calidad **Baja** en la cámara (menos datos). La subida de internet de la casa limita la calidad. |

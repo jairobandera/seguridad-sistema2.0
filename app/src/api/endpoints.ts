@@ -118,7 +118,7 @@ export const camaras = {
   /** Pase de un solo uso (60 s) para abrir el video en vivo por WebSocket */
   sesion: (id: number) => api<{ url: string; venceEn: string }>(`/api/camaras/${id}/sesion`, { metodo: "POST" }),
   ptz: (id: number, a: AccionPtz) => api<void>(`/api/camaras/${id}/ptz`, { metodo: "POST", cuerpo: a }),
-  posiciones: (id: number) => api<{ posiciones: number[] }>(`/api/camaras/${id}/posiciones`),
+  posiciones: (id: number) => api<{ posiciones: number[] | null }>(`/api/camaras/${id}/posiciones`),
   /** Ruta de la foto actual (se pide con el token en la cabecera) */
   rutaFoto: (id: number) => `/api/camaras/${id}/foto`,
 };

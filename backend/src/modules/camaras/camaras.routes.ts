@@ -6,7 +6,7 @@ import { cifrar } from "../../core/cripto";
 import { HttpError, noEncontrado, prohibido } from "../../core/errores";
 import { leerId } from "../../core/validar";
 import { requerirRol, usuarioDe } from "../../core/auth/middleware";
-import { CODIGOS_MARCA, marcaDe } from "./marcas";
+import { CODIGOS_MARCA, esDvrip, marcaDe } from "./marcas";
 import { go2rtcConfigurado } from "./go2rtc";
 import {
   asegurarStream,
@@ -215,8 +215,10 @@ adminCamaras.post("/casa/:casaId", async (req, res) => {
       nombre: datos.nombre,
       marca: datos.marca,
       ipLocal: datos.ipLocal,
-      // Sin ONVIF no hay giro
-      ...(datos.puertoOnvif === null || (datos.puertoOnvif === undefined && m.puertoOnvif === null) ? { tienePtz: false } : {}),
+      // Sin ONVIF no hay giro (salvo ICSee por el 34567, que gira por ese mismo puerto)
+      ...(m.protocolo === "rtsp" && (datos.puertoOnvif === null || (datos.puertoOnvif === undefined && m.puertoOnvif === null))
+        ? { tienePtz: false }
+        : {}),
     },
   });
   res.status(201).json(camaraAdminDTO(camara));
@@ -225,10 +227,12 @@ adminCamaras.post("/casa/:casaId", async (req, res) => {
 adminCamaras.put("/:id", async (req, res) => {
   const id = leerId(req.params.id);
   const datos = esquemaCamara.partial().parse(req.body);
-  if (!(await prisma.camara.findUnique({ where: { id } }))) throw noEncontrado("Cámara no encontrada");
+  const actual = await prisma.camara.findUnique({ where: { id } });
+  if (!actual) throw noEncontrado("Cámara no encontrada");
+  const dvrip = esDvrip(datos.marca ?? actual.marca);
   const camara = await prisma.camara.update({
     where: { id },
-    data: { ...datosParaBase(datos), ...(datos.puertoOnvif === null ? { tienePtz: false } : {}) },
+    data: { ...datosParaBase(datos), ...(datos.puertoOnvif === null && !dvrip ? { tienePtz: false } : {}) },
   });
   await olvidarCamara(id);
   res.json(camaraAdminDTO(camara));

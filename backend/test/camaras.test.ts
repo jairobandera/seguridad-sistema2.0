@@ -1,5 +1,5 @@
 import http from "http";
-import { AddressInfo } from "net";
+import net, { AddressInfo } from "net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { prisma } from "../src/core/prisma";
@@ -7,6 +7,7 @@ import { esIpv4Publica, ipDeConexion } from "../src/core/red";
 import { armarUrlRtsp, soloRuta } from "../src/modules/camaras/marcas";
 import { atributo, ClienteOnvif, elementos, horaCamara, reescribirDireccion, valorTag } from "../src/modules/camaras/onvif";
 import { destinoDe, direccionCasa } from "../src/modules/camaras/camaras.service";
+import { armarPaquete, ClienteDvrip, comandoMovimiento, hashSofia, leerPaquetes } from "../src/modules/camaras/dvrip";
 import { app, auth, escenario, limpiarBase, vincularPlaca } from "./ayudas";
 
 vi.mock("../src/core/notificaciones/push", () => ({ enviarPush: vi.fn(async () => 1), esTokenPushValido: () => true }));
@@ -291,5 +292,67 @@ describe("API de cámaras", () => {
     expect((await request(app).delete(`/api/camaras/admin/${camaraId}`).set(auth(e.t.dueno))).status).toBe(403);
     expect((await request(app).delete(`/api/camaras/admin/${camaraId}`).set(auth(e.t.admin))).status).toBe(204);
     expect((await request(app).get(`/api/camaras/casa/${e.casa.id}`).set(auth(e.t.dueno))).body).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ICSee nuevas (Testigo T889): solo puerto 34567, protocolo propio (DVRIP)
+// ---------------------------------------------------------------------------
+describe("protocolo propio de ICSee (puerto 34567)", () => {
+  it("calcula el hash de la clave y elige el comando de giro", () => {
+    expect(hashSofia("")).toBe("tlJwpbo6");
+    expect(comandoMovimiento(-0.5, 0.5, 0)).toBe("DirectionLeftUp");
+    expect(comandoMovimiento(0, 0, -0.5)).toBe("ZoomWide");
+    expect(comandoMovimiento(0, 0, 0)).toBeNull();
+    expect(
+      armarUrlRtsp({ marca: "ICSEE_DVRIP", host: "190.1.2.3", puerto: 34561, usuario: "mjua", password: "a b", calidad: "ALTA" }),
+    ).toBe("dvrip://mjua:a%20b@190.1.2.3:34561?channel=0&subtype=0");
+  });
+
+  it("inicia sesión una vez, gira, frena y va a posiciones", async () => {
+    const recibidos: { codigo: number; datos: Record<string, any> | null }[] = [];
+    const srv = net.createServer((s) => {
+      let buf: Buffer = Buffer.alloc(0);
+      s.on("data", (d) => {
+        buf = Buffer.concat([buf, d]);
+        const r = leerPaquetes(buf);
+        buf = r.resto;
+        for (const p of r.paquetes) {
+          recibidos.push(p);
+          const resp =
+            p.codigo === 1000
+              ? p.datos?.PassWord === hashSofia("clave") ? { Ret: 100, SessionID: "0x0000000B" } : { Ret: 203 }
+              : p.codigo === 1020
+                ? { Ret: 100, SystemInfo: { HardWare: "XM210_X2P" } }
+                : { Ret: 100 };
+          const pk = armarPaquete(11, p.secuencia, p.codigo + 1, resp);
+          // Partida en dos pedazos: el cliente tiene que rearmarla
+          s.write(pk.subarray(0, 7));
+          setTimeout(() => s.write(pk.subarray(7)), 10);
+        }
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+    const puerto = (srv.address() as AddressInfo).port;
+    try {
+      await expect(new ClienteDvrip({ host: "127.0.0.1", puerto, usuario: "mjua", password: "mal" }).info()).rejects.toMatchObject({
+        codigo: "auth",
+      });
+      const c = new ClienteDvrip({ host: "127.0.0.1", puerto, usuario: "mjua", password: "clave" });
+      recibidos.length = 0;
+      expect((await c.info()).modelo).toBe("XM210_X2P");
+      await c.mover(-0.5, 0, 0);
+      await c.mover(0, 0.5, 0);
+      await c.detener();
+      await c.guardarPosicion(2);
+      await c.irAPosicion(2);
+      c.cerrar();
+      const ptz = recibidos.filter((p) => p.codigo === 1400).map((p) => `${p.datos?.OPPTZControl.Command}:${p.datos?.OPPTZControl.Parameter.Preset}`);
+      expect(ptz).toEqual(["DirectionLeft:65535", "DirectionLeft:-1", "DirectionUp:65535", "DirectionUp:-1", "SetPreset:2", "GotoPreset:2"]);
+      expect(recibidos.filter((p) => p.codigo === 1000)).toHaveLength(1);
+      expect(recibidos.slice(1).every((p) => p.datos?.SessionID === "0x0000000B")).toBe(true);
+    } finally {
+      srv.close();
+    }
   });
 });
