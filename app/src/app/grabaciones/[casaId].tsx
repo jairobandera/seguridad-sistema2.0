@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
-import { Appbar, Button, Card, Icon, IconButton, SegmentedButtons, Snackbar, Text, TouchableRipple, useTheme } from "react-native-paper";
+import { Appbar, Button, Card, Icon, IconButton, Portal, SegmentedButtons, Snackbar, Text, TouchableRipple, useTheme } from "react-native-paper";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -11,6 +11,7 @@ import { useSesion } from "@/store/sesion";
 import { Cargando, ErrorReintentar, Vacio } from "@/components/Estados";
 import { Selector, type OpcionSelector } from "@/components/Selector";
 import { SelectorFecha } from "@/components/SelectorFecha";
+import { DescargarVideo } from "@/components/camaras/DescargarVideo";
 import { LineaTiempo } from "@/components/camaras/LineaTiempo";
 import { tieneGrabaciones } from "@/components/camaras/ListaCamaras";
 import { VisorGrabacion, type ControlGrabacion } from "@/components/camaras/VisorGrabacion";
@@ -76,6 +77,9 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
   const [mesVisto, setMesVisto] = useState<string | null>(null);
   const [completa, setCompleta] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [descargando, setDescargando] = useState(false);
+  // La guardia puede mirar (si el cliente lo permite), pero no llevarse videos
+  const puedeDescargar = useSesion((s) => s.usuario?.rol !== "GUARDIA");
   const control = useRef<ControlGrabacion>(null);
 
   const q = useQuery({
@@ -333,6 +337,18 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
                 buttons={VELOCIDADES.map((x) => ({ value: String(x), label: x === 1 ? "Normal" : `${x}x`, accessibilityLabel: `Velocidad ${x}x` }))}
               />
               <LineaTiempo key={`${inicio}-${fin}`} tramos={tramos} inicio={inicio} fin={fin} posicion={posicion} alElegir={irA} />
+              {puedeDescargar ? (
+                <Button
+                  mode="contained-tonal"
+                  icon="download"
+                  onPress={() => {
+                    setPausado(true);
+                    setDescargando(true);
+                  }}
+                >
+                  Descargar una parte
+                </Button>
+              ) : null}
             </>
           ) : (
             <Text style={estilos.mensaje}>
@@ -357,6 +373,19 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
             </Text>
           ) : null}
         </ScrollView>
+      ) : null}
+
+      {descargando ? (
+        <Portal>
+          <DescargarVideo
+            camaraId={filtro.camaraId}
+            origen={filtro.origen}
+            sugerido={Math.round((posicion ?? tramos[0]?.desde ?? inicio) / 1000) * 1000}
+            minimo={dia}
+            maximo={dia + 86_399_000}
+            alCerrar={() => setDescargando(false)}
+          />
+        </Portal>
       ) : null}
 
       <Snackbar visible={!!aviso} onDismiss={() => setAviso(null)} duration={3500} style={{ zIndex: 20 }}>

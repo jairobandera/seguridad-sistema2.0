@@ -61,8 +61,15 @@ const caja = (tipo: string, ...partes: Buffer[]) => {
 
 const MATRIZ = u32(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000);
 
-/** Encabezado del video: va una vez, antes de los pedazos. */
-export function segmentoInicial(o: { ancho: number; alto: number; sps: Buffer; pps: Buffer }): Buffer {
+interface DatosVideo {
+  ancho: number;
+  alto: number;
+  sps: Buffer;
+  pps: Buffer;
+}
+
+/** La descripción del video. `tablas` = dónde está cada cuadro (vacías si va en pedazos). */
+function descripcion(o: DatosVideo, tablas: Buffer[], duracion: number, extra: Buffer[] = []): Buffer {
   const avcC = caja("avcC", u8(1, o.sps[1], o.sps[2], o.sps[3], 0xff, 0xe1), u16(o.sps.length), o.sps, u8(1), u16(o.pps.length), o.pps);
   const avc1 = caja(
     "avc1",
@@ -78,27 +85,56 @@ export function segmentoInicial(o: { ancho: number; alto: number; sps: Buffer; p
     u16(0xffff),
     avcC,
   );
-  const stbl = caja(
-    "stbl",
-    caja("stsd", u32(0, 1), avc1),
-    caja("stts", u32(0, 0)),
-    caja("stsc", u32(0, 0)),
-    caja("stsz", u32(0, 0, 0)),
-    caja("stco", u32(0, 0)),
-  );
+  const stbl = caja("stbl", caja("stsd", u32(0, 1), avc1), ...tablas);
   const minf = caja("minf", caja("vmhd", u32(1, 0, 0)), caja("dinf", caja("dref", u32(0, 1), caja("url ", u32(1)))), stbl);
   const mdia = caja(
     "mdia",
-    caja("mdhd", u32(0, 0, 0, ESCALA, 0), u16(0x55c4), u16(0)),
+    caja("mdhd", u32(0, 0, 0, ESCALA, duracion), u16(0x55c4), u16(0)),
     caja("hdlr", u32(0, 0), Buffer.from("vide", "latin1"), u32(0, 0, 0), Buffer.from("video\0", "latin1")),
     minf,
   );
-  const tkhd = caja("tkhd", u32(3, 0, 0, 1, 0, 0, 0, 0, 0, 0), MATRIZ, u32(o.ancho * 65536, o.alto * 65536));
-  const mvhd = caja("mvhd", u32(0, 0, 0, ESCALA, 0, 0x10000), u16(0x100), Buffer.alloc(10), MATRIZ, Buffer.alloc(24), u32(2));
+  const tkhd = caja("tkhd", u32(3, 0, 0, 1, 0, duracion, 0, 0, 0, 0), MATRIZ, u32(o.ancho * 65536, o.alto * 65536));
+  const mvhd = caja("mvhd", u32(0, 0, 0, ESCALA, duracion, 0x10000), u16(0x100), Buffer.alloc(10), MATRIZ, Buffer.alloc(24), u32(2));
+  return caja("moov", mvhd, caja("trak", tkhd, mdia), ...extra);
+}
+
+/** Encabezado del video en vivo o en pedazos: va una vez, antes de los pedazos. */
+export function segmentoInicial(o: DatosVideo): Buffer {
+  const tablas = [caja("stts", u32(0, 0)), caja("stsc", u32(0, 0)), caja("stsz", u32(0, 0, 0)), caja("stco", u32(0, 0))];
   return Buffer.concat([
     caja("ftyp", Buffer.from("iso5", "latin1"), u32(512), Buffer.from("iso5iso6mp41", "latin1")),
-    caja("moov", mvhd, caja("trak", tkhd, mdia), caja("mvex", caja("trex", u32(0, 1, 1, 0, 0, 0)))),
+    descripcion(o, tablas, 0, [caja("mvex", caja("trex", u32(0, 1, 1, 0, 0, 0)))]),
   ]);
+}
+
+/**
+ * Principio de un archivo MP4 común (el que se abre en la galería o se manda por WhatsApp). Después van los cuadros,
+ * uno atrás del otro, en el mismo orden que `cuadros`.
+ */
+export function encabezadoArchivo(o: DatosVideo, cuadros: { largo: number; duracion: number; clave: boolean }[]): Buffer {
+  const ftyp = caja("ftyp", Buffer.from("isom", "latin1"), u32(512), Buffer.from("isomiso2avc1mp41", "latin1"));
+  const tiempos: number[] = [];
+  for (const c of cuadros) {
+    if (tiempos.length && tiempos[tiempos.length - 1] === c.duracion) tiempos[tiempos.length - 2]++;
+    else tiempos.push(1, c.duracion);
+  }
+  const claves = cuadros.flatMap((c, i) => (c.clave ? [i + 1] : []));
+  const largo = cuadros.reduce((n, c) => n + c.largo, 0);
+  const duracion = cuadros.reduce((n, c) => n + c.duracion, 0);
+  const armar = (inicio: number) =>
+    descripcion(
+      o,
+      [
+        caja("stts", u32(0, tiempos.length / 2, ...tiempos)),
+        caja("stss", u32(0, claves.length, ...claves)),
+        caja("stsc", u32(0, 1, 1, cuadros.length, 1)),
+        caja("stsz", u32(0, 0, cuadros.length, ...cuadros.map((c) => c.largo))),
+        caja("stco", u32(0, 1, inicio)),
+      ],
+      duracion,
+    );
+  const inicio = ftyp.length + armar(0).length + 8;
+  return Buffer.concat([ftyp, armar(inicio), u32(largo + 8), Buffer.from("mdat", "latin1")]);
 }
 
 /** Un pedazo de video. `inicio` = momento del primer cuadro, en unidades de ESCALA. */

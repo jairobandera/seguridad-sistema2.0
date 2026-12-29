@@ -55,7 +55,7 @@ vi.mock("../src/core/prisma", () => {
       },
       grabacionNube: {
         findMany: async ({ where, take }: { where?: Record<string, unknown>; take?: number }) => buscar(where).slice(0, take).map((f) => ({ ...f })),
-        findFirst: async ({ where }: { where?: Record<string, unknown> }) => buscar(where)[0] ?? null,
+        findFirst: async ({ where, orderBy }: { where?: Record<string, unknown>; orderBy?: { id?: string } }) => (orderBy?.id ? buscar(where).sort((a, b) => Number(b.id) - Number(a.id))[0] : buscar(where)[0]) ?? null,
         upsert: async ({ where, create, update }: { where: { clave: string }; create: object; update: object }) => {
           const f = (base.filas as Record<string, unknown>[]).find((x) => x.clave === where.clave);
           if (f) Object.assign(f, update);
@@ -126,7 +126,7 @@ describe("memoria externa", () => {
   beforeAll(async () => {
     nube = await crearNubeFalsa({ claveId: "id", clave: "secreta", bucket: "mi-bucket" });
     Object.assign(config, { B2_ENDPOINT: nube.direccion, B2_BUCKET: "mi-bucket", B2_KEY_ID: "id", B2_APP_KEY: "secreta" });
-    base.usuarios.set(1, { rol: "CLIENTE" }).set(2, { rol: "CLIENTE" }).set(4, { rol: "ADMIN" });
+    base.usuarios.set(1, { rol: "CLIENTE" }).set(2, { rol: "CLIENTE" }).set(4, { rol: "ADMIN" }).set(5, { rol: "GUARDIA" });
   });
   let numero = 100;
   beforeEach(async () => {
@@ -295,8 +295,8 @@ describe("memoria externa", () => {
     };
     const guardados = () => filas().map((f) => f.desde);
 
-    it("guarda lo de mientras estuvo armada, con 5 minutos antes y después", async () => {
-      const l = [300, 247, 243, 200, 178, 170, 100, 20].map(grabado);
+    it("guarda lo de mientras estuvo armada, con 1 minuto antes y 5 después", async () => {
+      const l = [300, 243, 240.5, 200, 178, 170, 100, 20].map(grabado);
       await preparar(l);
       evento("ARMADA", 240);
       evento("ARMADA", 220); // cambió qué sensores quedan afuera: sigue armada
@@ -308,13 +308,13 @@ describe("memoria externa", () => {
     });
 
     it("lo recién grabado sin alarma espera: si la arman enseguida, se guarda", async () => {
-      const l = [60, 30, 3, 2].map(grabado);
+      const l = [60, 30, 0.8, 0.6].map(grabado);
       await preparar(l);
       evento("DESARMADA", 500);
       await copiarConAlarma();
       expect(guardados()).toEqual([]);
       expect(base.camaras[0].copiaHasta).toBe(l[1].hasta);
-      evento("ARMADA", 1);
+      evento("ARMADA", 0.2);
       await copiarConAlarma();
       expect(guardados()).toEqual([l[2], l[3]].map((a) => a.desde));
     });
@@ -410,6 +410,78 @@ describe("memoria externa", () => {
       const horas = avisos.filter((a) => a.tipo === "hora").map((a) => a.r);
       expect(horas.slice(0, 8)).toEqual([7, 8, 9, 10, 11, 12, 13, 14].map(t));
       expect(avisos.at(-1)).toEqual({ tipo: "fin" });
+    });
+
+    it("prepara un pedazo para descargar, de la nube o de la tarjeta", async () => {
+      await copiar();
+      await copiar();
+      const pedirla = (id: number, cuerpo: object) => request(app).post(`/api/camaras/${numero}/grabaciones/descarga`).set(con(id)).send(cuerpo);
+      const esperar = async (id: string) => {
+        let e = { estado: "", url: "", bytes: 0, mensaje: "" };
+        await vi.waitFor(async () => {
+          e = (await request(app).get(`/api/camaras/descargas/${id}`).set(con(1))).body;
+          expect(e.estado).not.toBe("preparando");
+        }, 8000);
+        return e;
+      };
+      const archivos: Buffer[] = [];
+      for (const origen of ["EXTERNA", "INTERNA"]) {
+        const r = await pedirla(1, { desde: t(4), hasta: t(12), origen });
+        expect(r.status).toBe(202);
+        expect((await request(app).get(`/api/camaras/descargas/${r.body.id}`).set(con(4))).status).toBe(404); // es de otra persona
+        const e = await esperar(r.body.id);
+        expect(e).toMatchObject({ estado: "listo" });
+        // Sin sesión, con el pase
+        const f = await request(app).get(e.url).buffer(true).parse((x, cb) => {
+          const p: Buffer[] = [];
+          x.on("data", (d: Buffer) => p.push(d));
+          x.on("end", () => cb(null, Buffer.concat(p)));
+        });
+        expect(f.status).toBe(200);
+        expect(f.headers["content-type"]).toBe("video/mp4");
+        expect(f.headers["content-disposition"]).toContain("GuardiEl_Frente_");
+        expect(f.body.length).toBe(e.bytes);
+        expect((await request(app).get(e.url).set("Range", "bytes=0-99")).status).toBe(206);
+        archivos.push(f.body as Buffer);
+      }
+      // 13 segundos (arranca hasta 4 s antes) de 10 cuadros, y las dos memorias dan lo mismo
+      const v = archivos[0];
+      const stsz = v.indexOf("stsz");
+      expect(v.subarray(4, 8).toString()).toBe("ftyp");
+      expect(v.readUInt32BE(stsz + 12)).toBe(130);
+      const inicio = v.readUInt32BE(v.indexOf("stco") + 12);
+      expect(v.subarray(inicio - 4, inicio).toString()).toBe("mdat");
+      expect(v.readUInt32BE(inicio - 8)).toBe(v.length - inicio + 8);
+      expect(archivos[1].equals(v)).toBe(true);
+    });
+
+    it("limita las descargas y avisa si no hay video", async () => {
+      const pedirla = (id: number, desde: string, hasta: string) => request(app).post(`/api/camaras/${numero}/grabaciones/descarga`).set(con(id)).send({ desde, hasta, origen: "EXTERNA" });
+      expect((await pedirla(1, `${hoy} 10:00:00`, `${hoy} 10:10:01`)).body.error).toBe("descarga_larga");
+      expect((await pedirla(2, `${hoy} 10:00:00`, `${hoy} 10:01:00`)).status).toBe(404);
+      base.casa.guardiaVeCamaras = true;
+      expect((await pedirla(5, `${hoy} 10:00:00`, `${hoy} 10:01:00`)).status).toBeGreaterThanOrEqual(403);
+      base.casa.guardiaVeCamaras = false;
+      const r = await pedirla(1, `${hoy} 10:00:00`, `${hoy} 10:01:00`);
+      await vi.waitFor(async () => expect((await request(app).get(`/api/camaras/descargas/${r.body.id}`).set(con(1))).body).toMatchObject({ estado: "error", mensaje: "No hay video grabado en ese rato", url: null }));
+      expect((await request(app).get("/api/camaras/descarga/cualquiera")).status).toBe(404);
+    });
+
+    it("vacía una memoria sin tocar la otra, solo el admin", async () => {
+      await copiar();
+      await copiar();
+      const vaciar = (id: number, origen: string) => request(app).post(`/api/camaras/admin/${numero}/vaciar`).set(con(id)).send({ origen });
+      expect((await vaciar(1, "EXTERNA")).status).toBe(403);
+      expect(filas()).toHaveLength(3);
+      expect((await vaciar(4, "INTERNA")).status).toBe(200);
+      expect(camara.estado.vaciados).toBe(1);
+      expect(filas()).toHaveLength(3);
+      expect((await vaciar(4, "EXTERNA")).status).toBe(202);
+      await vi.waitFor(() => expect(filas()).toHaveLength(0));
+      expect(nube.archivos.size).toBe(0);
+      expect(camara.estado.vaciados).toBe(1);
+      // Lo que ya se había copiado no se vuelve a subir
+      expect(base.camaras[0].copiaHasta).toBe(t(3605));
     });
 
     it("solo con el plan que la incluye y con los permisos de siempre", async () => {

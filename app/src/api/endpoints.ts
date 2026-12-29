@@ -14,6 +14,7 @@ import type {
   DispositivoAdmin,
   DispositivoCasa,
   EstadoCasa,
+  EstadoDescarga,
   EstadoSistema,
   Evento,
   GrabacionesDia,
@@ -128,6 +129,11 @@ export const camaras = {
   /** Días del mes ("AAAA-MM") con algo grabado */
   diasConGrabaciones: (id: number, mes: string, origen: OrigenGrabacion) =>
     api<{ mes: string; dias: string[] }>(`/api/camaras/${id}/grabaciones/dias?mes=${mes}&origen=${origen}`),
+  /** Pide armar un pedazo de video (hasta 10 min). Se sigue con estadoDescarga */
+  pedirDescarga: (id: number, d: { desde: string; hasta: string; origen: OrigenGrabacion }) =>
+    api<{ id: string }>(`/api/camaras/${id}/grabaciones/descarga`, { metodo: "POST", cuerpo: d }),
+  estadoDescarga: (descargaId: string) => api<EstadoDescarga>(`/api/camaras/descargas/${descargaId}`),
+  cancelarDescarga: (descargaId: string) => api<void>(`/api/camaras/descargas/${descargaId}`, { metodo: "DELETE" }),
   /** Pase de un solo uso (60 s) para ver una grabación por WebSocket */
   sesionGrabacion: (id: number, d: { desde: string; hasta: string; origen: OrigenGrabacion }) =>
     api<{ url: string; venceEn: string }>(`/api/camaras/${id}/grabaciones/sesion`, { metodo: "POST", cuerpo: d }),
@@ -193,6 +199,8 @@ export const adminCamaras = {
   crear: (casaId: number, d: DatosCamara) => api<CamaraAdmin>(`/api/camaras/admin/casa/${casaId}`, { metodo: "POST", cuerpo: d }),
   editar: (id: number, d: Partial<DatosCamara>) => api<CamaraAdmin>(`/api/camaras/admin/${id}`, { metodo: "PUT", cuerpo: d }),
   borrar: (id: number) => api<void>(`/api/camaras/admin/${id}`, { metodo: "DELETE" }),
+  /** Borra todas las grabaciones de la tarjeta (INTERNA) o de la nube (EXTERNA) */
+  vaciar: (id: number, origen: OrigenGrabacion) => api<void>(`/api/camaras/admin/${id}/vaciar`, { metodo: "POST", cuerpo: { origen } }),
   /** Guarda, lee y borra un archivo chico en Backblaze */
   probarNube: () => api<{ ok: boolean; mensaje: string }>("/api/camaras/admin/nube/probar", { metodo: "POST" }),
   probar: (d: DatosCamara & { casaId: number; camaraId?: number }) =>

@@ -3,12 +3,14 @@ import { Camara } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../../core/prisma";
 import { cifrar } from "../../core/cripto";
+import { logger } from "../../core/logger";
 import { HttpError, noEncontrado, prohibido } from "../../core/errores";
 import { leerId } from "../../core/validar";
 import { requerirRol, usuarioDe } from "../../core/auth/middleware";
 import { aMs, aTexto, REGEX_MOMENTO } from "./grabaciones";
 import { nubeConfigurada, probarNube } from "../../core/nube";
-import { diasEnNube, exigirMemoriaExterna, nubeDelDia, usoDeNube } from "./grabacionesNube";
+import { cancelarDescarga, crearDescarga, estadoDescarga, MAX_DESCARGA_MIN } from "./descargas";
+import { diasEnNube, exigirMemoriaExterna, nubeDelDia, seEstaVaciando, usoDeNube, vaciarNube } from "./grabacionesNube";
 import { CODIGOS_MARCA, esDvrip, marcaDe } from "./marcas";
 import { go2rtcConfigurado } from "./go2rtc";
 import {
@@ -25,6 +27,7 @@ import {
   olvidarDireccionCasa,
   posicionesGuardadas,
   probarCamara,
+  vaciarMemoriaInterna,
   verificarAccesoCamaras,
 } from "./camaras.service";
 
@@ -135,17 +138,40 @@ camarasRouter.get("/:id/grabaciones/dias", async (req, res) => {
   res.json({ mes, dias: await diasConGrabaciones(camara, mes) });
 });
 
+const rangoGrabacion = z
+  .object({ desde: momentoGrabacion, hasta: momentoGrabacion, origen: origenGrabacion })
+  .refine((d) => d.desde < d.hasta && d.desde.slice(0, 10) === d.hasta.slice(0, 10), {
+    message: "El horario de fin tiene que ser posterior al de inicio, en el mismo día",
+    path: ["hasta"],
+  });
+
+/** Prepara un pedazo de video para descargar. Tarda: la app pregunta cómo va en /descargas/:id. */
+camarasRouter.post("/:id/grabaciones/descarga", async (req, res) => {
+  const u = usuarioDe(req);
+  const camara = await camaraVisible(u, leerId(req.params.id));
+  if (u.rol === "GUARDIA") throw prohibido("La guardia no puede descargar grabaciones");
+  const { desde, hasta, origen } = rangoGrabacion.parse(req.body);
+  if (aMs(hasta) - aMs(desde) > MAX_DESCARGA_MIN * 60_000) {
+    throw new HttpError(400, "descarga_larga", `Se pueden descargar hasta ${MAX_DESCARGA_MIN} minutos por vez`);
+  }
+  if (origen === "EXTERNA") await exigirMemoriaExterna(camara);
+  res.status(202).json({ id: await crearDescarga({ camara, origen, desde, hasta }, u.id) });
+});
+
+camarasRouter.get("/descargas/:id", (req, res) => {
+  res.json(estadoDescarga(String(req.params.id), usuarioDe(req).id));
+});
+
+camarasRouter.delete("/descargas/:id", (req, res) => {
+  cancelarDescarga(String(req.params.id), usuarioDe(req).id);
+  res.status(204).end();
+});
+
 /** Pase de un solo uso para ver una grabación (WebSocket en /api/camaras/grabacion?pase=...). */
 camarasRouter.post("/:id/grabaciones/sesion", async (req, res) => {
   const u = usuarioDe(req);
   const camara = await camaraVisible(u, leerId(req.params.id));
-  const { desde, hasta, origen } = z
-    .object({ desde: momentoGrabacion, hasta: momentoGrabacion, origen: origenGrabacion })
-    .refine((d) => d.desde < d.hasta && d.desde.slice(0, 10) === d.hasta.slice(0, 10), {
-      message: "El horario de fin tiene que ser posterior al de inicio, en el mismo día",
-      path: ["hasta"],
-    })
-    .parse(req.body);
+  const { desde, hasta, origen } = rangoGrabacion.parse(req.body);
   if (origen === "EXTERNA") await exigirMemoriaExterna(camara);
   const { pase, venceEn } = crearPaseGrabacion({ camara, origen, desde, hasta }, u.id);
   res.json({ url: `/api/camaras/grabacion?pase=${pase}`, venceEn });
@@ -244,7 +270,7 @@ adminCamaras.get("/casa/:casaId", async (req, res) => {
     nubeDisponible: nubeConfigurada(),
     camaras: camaras.map((c) => ({
       ...camaraAdminDTO(c),
-      nube: { bytes: uso.get(c.id) ?? 0, copiaHasta: c.copiaHasta, copiaEn: c.copiaEn, copiaError: c.copiaError },
+      nube: { bytes: uso.get(c.id) ?? 0, copiaHasta: c.copiaHasta, copiaEn: c.copiaEn, copiaError: c.copiaError, vaciando: seEstaVaciando(c.id) },
     })),
   });
 });
@@ -363,6 +389,19 @@ adminCamaras.delete("/:id", async (req, res) => {
   await prisma.camara.delete({ where: { id } });
   await olvidarCamara(id, true);
   res.status(204).end();
+});
+
+/** Borra todas las grabaciones de una cámara: INTERNA = formatea la tarjeta; EXTERNA = lo guardado en la nube. */
+adminCamaras.post("/:id/vaciar", async (req, res) => {
+  const { origen } = z.object({ origen: z.enum(["INTERNA", "EXTERNA"]) }).parse(req.body);
+  const camara = await prisma.camara.findUnique({ where: { id: leerId(req.params.id) } });
+  if (!camara) throw noEncontrado("Cámara no encontrada");
+  logger.warn({ camaraId: camara.id, origen, usuarioId: usuarioDe(req).id }, "Cámara: se piden borrar todas las grabaciones");
+  if (origen === "EXTERNA") {
+    await vaciarNube(camara.id);
+    return void res.status(202).json({ memoria: null });
+  }
+  res.json({ memoria: await vaciarMemoriaInterna(camara) });
 });
 
 /** Prueba la memoria externa: guarda, lee y borra un archivo chico en Backblaze. */

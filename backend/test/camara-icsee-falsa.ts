@@ -48,7 +48,7 @@ export async function crearCamaraFalsa(o: {
   ritmoMs?: number;
 }) {
   const abiertas = new Set<net.Socket>();
-  const estado = { reproducciones: [] as { archivo: string; desde: string }[], conexiones: 0, enviados: 0 };
+  const estado = { vaciados: 0, reproducciones: [] as { archivo: string; desde: string }[], conexiones: 0, enviados: 0 };
   const servidor = net.createServer((s) => {
     abiertas.add(s);
     estado.conexiones++;
@@ -87,6 +87,13 @@ export async function crearCamaraFalsa(o: {
           const lista = o.archivos.filter((a) => a.hasta > q.BeginTime && a.desde <= q.EndTime).slice(0, 64);
           if (!lista.length) responder(codigo, { Ret: 119, Name: "OPFileQuery" });
           else responder(codigo, { Ret: 100, Name: "OPFileQuery", OPFileQuery: lista.map((a) => ({ FileName: nombreDe(a), BeginTime: a.desde, EndTime: a.hasta, FileLength: "0x00000100" })) });
+        } else if (codigo === 1460) {
+          const p = datos!.OPStorageManager as { Action: string; Type: string };
+          if (p.Action === "Clear" && p.Type === "Data") {
+            o.archivos.splice(0);
+            estado.vaciados++;
+          }
+          responder(codigo, { Ret: 100, Name: "OPStorageManager" });
         } else if (codigo === 1452) responder(codigo, { Ret: 100, OPTimeQuery: aTexto(Date.now() + (o.adelantoMs ?? 0)) });
         else if (codigo === 1424) responder(codigo, { Ret: 100, Name: "OPPlayBack" });
         else if (codigo === 1420) {

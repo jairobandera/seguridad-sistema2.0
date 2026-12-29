@@ -278,6 +278,17 @@ export interface GrabacionesDia {
   tramos: { desde: string; hasta: string }[];
 }
 
+/** Cómo va un video que se está preparando para descargar. */
+export interface EstadoDescarga {
+  estado: "preparando" | "listo" | "error";
+  /** 0 a 1 */
+  avance: number;
+  mensaje: string | null;
+  bytes: number;
+  /** Ruta para bajarlo con el navegador (no pide sesión y vence a la media hora) */
+  url: string | null;
+}
+
 /** Panel admin: todo menos la contraseña. */
 export interface CamaraAdmin extends Camara {
   ipLocal: string;
@@ -290,7 +301,7 @@ export interface CamaraAdmin extends Camara {
   rutaRtsp: string | null;
   calidad: CalidadCamara;
   /** Copia a la memoria externa */
-  nube?: { bytes: number; copiaHasta: string | null; copiaEn: string | null; copiaError: string | null };
+  nube?: { bytes: number; copiaHasta: string | null; copiaEn: string | null; copiaError: string | null; vaciando?: boolean };
 }
 
 export interface CamarasCasaAdmin {

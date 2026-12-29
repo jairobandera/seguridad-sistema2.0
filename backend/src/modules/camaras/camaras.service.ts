@@ -10,7 +10,21 @@ import { ClienteDvrip, ErrorDvrip } from "./dvrip";
 import { armarUrlRtsp, Calidad, esDvrip, marcaDe } from "./marcas";
 import { fotoStream, go2rtcConfigurado, nombreStream, probarRtsp, registrarStream, borrarStream } from "./go2rtc";
 import { abrirDeNube } from "./grabacionesNube";
-import { Archivo, archivosDelDia, diasDelMes, juntarTramos, memoriaDe, ReproductorGrabacion, SalidaVideo } from "./grabaciones";
+import { empezarAMirar } from "./uso";
+import {
+  aMs,
+  Archivo,
+  archivosDelDia,
+  aTexto,
+  Cuadro,
+  diasDelMes,
+  juntarTramos,
+  Memoria,
+  memoriaDe,
+  ReproductorGrabacion,
+  SalidaVideo,
+  vaciarTarjeta,
+} from "./grabaciones";
 
 /** Lo mínimo para conectarse a una cámara (sirve también para probar una que todavía no se guardó). */
 export interface ConfigCamara {
@@ -210,13 +224,17 @@ export async function fotoCamara(camara: Camara): Promise<Buffer> {
   return enCurso;
 }
 
+function olvidarGrabaciones(camaraId: number) {
+  for (const m of [archivosPorDia, diasPorMes]) for (const k of m.keys()) if (k.startsWith(`${camaraId}|`)) m.delete(k);
+}
+
 /** Al cambiar o borrar una cámara: se olvida todo lo guardado de ella. */
 export async function olvidarCamara(camaraId: number, borrarDeGo2rtc = false) {
   clientes.delete(camaraId);
   clientesDvrip.get(camaraId)?.cliente.cerrar();
   clientesDvrip.delete(camaraId);
   fotos.delete(camaraId);
-  for (const m of [archivosPorDia, diasPorMes]) for (const k of m.keys()) if (k.startsWith(`${camaraId}|`)) m.delete(k);
+  olvidarGrabaciones(camaraId);
   for (const k of rutasOnvif.keys()) if (k.startsWith(`${camaraId}|`)) rutasOnvif.delete(k);
   if (borrarDeGo2rtc) await borrarStream(nombreStream(camaraId));
 }
@@ -339,7 +357,7 @@ export interface Reproductor {
 
 /** Prepara la reproducción (el video sale por `alSalir`). */
 export async function abrirGrabacion(p: PedidoGrabacion, alSalir: (s: SalidaVideo) => void): Promise<Reproductor> {
-  if (p.origen === "EXTERNA") return abrirDeNube(p.camara.id, p.desde, p.hasta, alSalir);
+  if (p.origen === "EXTERNA") return abrirDeNube(p.camara.id, p.desde, p.hasta, { alSalir });
   const { c, d } = await conexionGrabaciones(p.camara);
   const archivos = await archivosGrabados(p.camara, p.desde.slice(0, 10));
   return new ReproductorGrabacion({
@@ -349,6 +367,53 @@ export async function abrirGrabacion(p: PedidoGrabacion, alSalir: (s: SalidaVide
     hasta: p.hasta,
     alSalir,
   });
+}
+
+// Las cámaras mandan una imagen completa cada unos 4 s: se arranca un poco antes para no perder el principio
+const MARGEN_INICIO_MS = 4000;
+
+/** Igual que `abrirGrabacion`, pero entrega los cuadros sin convertir (para armar un archivo). null = no hay nada. */
+export async function abrirCuadros(p: PedidoGrabacion, alCuadro: (c: Cuadro) => void): Promise<Reproductor | null> {
+  const desde = aTexto(aMs(p.desde) - MARGEN_INICIO_MS);
+  if (p.origen === "EXTERNA") return abrirDeNube(p.camara.id, desde, p.hasta, { alCuadro });
+  const { c, d } = await conexionGrabaciones(p.camara);
+  const archivos = (await archivosGrabados(p.camara, p.desde.slice(0, 10))).filter((a) => a.hasta > p.desde && a.desde < p.hasta);
+  if (!archivos.length) return null;
+  let empezo = false;
+  return new ReproductorGrabacion({
+    conexion: { host: d.host, puerto: d.puertoRtsp, usuario: c.usuario, password: c.password, timeoutMs: 10_000 },
+    archivos,
+    // La cámara puede empezar en la imagen anterior o en la siguiente a la pedida: se pide antes y se recorta acá
+    desde: aTexto(aMs(desde) - MARGEN_INICIO_MS),
+    hasta: p.hasta,
+    estricto: true,
+    alCuadro: (q) => {
+      empezo ||= q.tipo === "completo" && q.momento >= desde;
+      if (empezo) alCuadro(q);
+    },
+  });
+}
+
+const VACIAR_TIMEOUT_MS = 45_000;
+
+/** Borra todas las grabaciones de la tarjeta de una cámara. Devuelve cómo quedó. */
+export async function vaciarMemoriaInterna(camara: Camara): Promise<Memoria | null> {
+  const { c, d } = await conexionGrabaciones(camara);
+  const cliente = new ClienteDvrip({ host: d.host, puerto: d.puertoRtsp, usuario: c.usuario, password: c.password, timeoutMs: VACIAR_TIMEOUT_MS });
+  // Mientras se vacía no se copia nada a la memoria externa
+  const terminar = empezarAMirar(camara.id);
+  try {
+    return await conOnvif(async () => {
+      if (!(await memoriaDe(cliente))) throw new HttpError(400, "sin_tarjeta", "La cámara no tiene tarjeta de memoria o no la reconoce");
+      await vaciarTarjeta(cliente);
+      logger.info({ camaraId: camara.id }, "Cámara: tarjeta vaciada");
+      return memoriaDe(cliente);
+    });
+  } finally {
+    terminar();
+    cliente.cerrar();
+    olvidarGrabaciones(camara.id);
+  }
 }
 
 const pasesGrabacion = new Map<string, PedidoGrabacion & { usuarioId: number; vence: number }>();

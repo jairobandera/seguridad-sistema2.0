@@ -162,11 +162,19 @@ El bucket tiene que ser **Private** y la clave, solo de ese bucket con **Read an
 **En cada casa que la contrate:** panel admin → la casa → tarjeta **Cámaras** → prendé **Memoria externa**. Ahí mismo se ve
 cuánto ocupa cada cámara, hasta qué hora se copió y si hubo algún error. **Probar Backblaze** revisa la clave y el bucket.
 
-- Al prenderla se elige qué guardar: **Solo con alarma** (viene así: desde 5 minutos antes de armar hasta 5 después de
+- Al prenderla se elige qué guardar: **Solo con alarma** (viene así: desde 1 minuto antes de armar hasta 5 después de
   desarmar) o **Siempre**. Con "Solo con alarma", si la familia no la arma, en la nube no queda nada: avisarle al cliente.
 - Copia de a una cámara por casa y **espera si alguien está mirando**, porque usa el internet de subida de la casa.
 - Lo último grabado puede tardar unos minutos en aparecer.
 - Al apagarla, lo guardado se borra a los **7 días**.
+- Mirar o descargar desde la memoria externa gasta **descarga** de Backblaze (unos 10 MB por minuto). Con los límites en US$ 0
+  se corta al llegar a 10 GB guardados o 1 GB bajado en un día: subirlos en **Caps & Alerts** antes de venderla.
+
+### 4.6 Descargar y vaciar
+
+- **Descargar:** en **Ver grabaciones**, botón **Descargar una parte** (hasta 10 minutos). La familia y el admin pueden; la guardia no.
+- **Vaciar:** solo el admin, en la tarjeta **Cámaras** de la casa → **Vaciar memoria**. Borra todo lo de una cámara, de la tarjeta
+  o de la nube, y no se puede recuperar.
 
 ---
 

@@ -3,7 +3,7 @@ import { prisma } from "../../core/prisma";
 import { logger } from "../../core/logger";
 import { HttpError } from "../../core/errores";
 import { borrarDeNube, ErrorNube, leerDeNube, nubeConfigurada } from "../../core/nube";
-import { aMs, aTexto, ConversorGrabacion, juntarTramos, SalidaVideo, SeparadorCuadros } from "./grabaciones";
+import { aMs, aTexto, ConversorGrabacion, Cuadro, juntarTramos, SalidaVideo, SeparadorCuadros } from "./grabaciones";
 
 /**
  * Grabaciones en la memoria externa (nube). Se guardan en trozos de pocos MB, tal como las manda la cámara, y se
@@ -71,7 +71,10 @@ export async function usoDeNube(casaId: number): Promise<Map<number, number>> {
 const RITMO = 4;
 const ADELANTO_SEG = 10;
 
-export async function abrirDeNube(camaraId: number, desde: string, hasta: string, alSalir: (s: SalidaVideo) => void) {
+/** `alSalir` recibe el video listo para el celular; `alCuadro`, los cuadros sin convertir y sin esperas (descargas). */
+type SalidaNube = { alSalir: (s: SalidaVideo) => void } | { alCuadro: (c: Cuadro) => void };
+
+export async function abrirDeNube(camaraId: number, desde: string, hasta: string, salida: SalidaNube) {
   const trozos = await prisma.grabacionNube.findMany({
     where: { camaraId, hasta: { gt: desde }, desde: { lt: hasta } },
     orderBy: { desde: "asc" },
@@ -81,7 +84,7 @@ export async function abrirDeNube(camaraId: number, desde: string, hasta: string
     trozos.map((t) => t.clave),
     desde,
     hasta,
-    alSalir,
+    salida,
   );
 }
 
@@ -94,11 +97,12 @@ export class ReproductorNube {
     private readonly claves: string[],
     private readonly desde: string,
     private readonly hasta: string,
-    private readonly alSalir: (s: SalidaVideo) => void,
+    private readonly salida: SalidaNube,
   ) {}
 
   async reproducir(): Promise<void> {
     const conversor = new ConversorGrabacion();
+    const { alSalir, alCuadro } = { alSalir: undefined, alCuadro: undefined, ...this.salida };
     let inicio = Date.now();
     let segundos = 0;
     // Hora de lo último mostrado: si dos trozos se pisan, no se repite
@@ -107,7 +111,7 @@ export class ReproductorNube {
       for (const s of lista) {
         if (this.corte.signal.aborted) return;
         if (s.tipo === "hora") segundos = s.m;
-        this.alSalir(s);
+        alSalir?.(s);
       }
     };
     try {
@@ -121,7 +125,9 @@ export class ReproductorNube {
               if (saltear && c.momento >= ultimo) saltear = false;
               if (!saltear) ultimo = c.momento;
             }
-            if (!saltear) emitir(conversor.agregar(c));
+            if (saltear || this.corte.signal.aborted) continue;
+            if (alCuadro) alCuadro(c);
+            else emitir(conversor.agregar(c));
           }
           if (this.enPausa) {
             const t = Date.now();
@@ -129,7 +135,7 @@ export class ReproductorNube {
             inicio += Date.now() - t;
           }
           const sobra = ((segundos - ADELANTO_SEG) / RITMO) * 1000 - (Date.now() - inicio);
-          if (sobra > 0) await this.esperar(sobra);
+          if (alSalir && sobra > 0) await this.esperar(sobra);
           if (this.corte.signal.aborted) return;
         }
         emitir(conversor.nuevoArchivo());
@@ -194,6 +200,21 @@ async function borrarTrozos(where: Prisma.GrabacionNubeWhereInput, bytes = Infin
       liberados += grupo.reduce((n, f) => n + f.bytes, 0);
     }
   }
+}
+
+const vaciando = new Set<number>();
+export const seEstaVaciando = (camaraId: number) => vaciando.has(camaraId);
+
+/** Borra todo lo guardado hasta ahora de una cámara. Sigue solo (puede tardar): lo que se copie después no se toca. */
+export async function vaciarNube(camaraId: number): Promise<void> {
+  if (vaciando.has(camaraId)) return;
+  const ultimo = await prisma.grabacionNube.findFirst({ where: { camaraId }, orderBy: { id: "desc" }, select: { id: true } });
+  if (!ultimo) return;
+  vaciando.add(camaraId);
+  void borrarTrozos({ camaraId, id: { lte: ultimo.id } })
+    .then((trozos) => logger.info({ camaraId, trozos }, "Memoria externa: vaciada"))
+    .catch((err) => logger.error({ camaraId, err: String(err) }, "Memoria externa: no se pudo vaciar del todo"))
+    .finally(() => vaciando.delete(camaraId));
 }
 
 /** Vencidas, de cámaras borradas, de casas que la dieron de baja y lo que pase el tope. */

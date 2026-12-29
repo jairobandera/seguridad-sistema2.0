@@ -10,19 +10,26 @@ import type { CamaraAdmin } from "@/api/tipos";
 import { colores } from "@/tema";
 import { fechaBreve } from "@/utils/grabaciones";
 import { abrirCamara, tieneGrabaciones } from "./ListaCamaras";
+import { VaciarMemoria } from "./VaciarMemoria";
 
 const gigas = (bytes: number) => (bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1).replace(".", ",")} GB`);
 
 /** Tarjeta "Cámaras" dentro de una casa en el panel admin: lista, agregar, permiso de la guardia y dirección. */
 export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tieneGuardia: boolean }) {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["admin", "camaras", casaId], queryFn: () => adminCamaras.deCasa(casaId) });
+  const q = useQuery({
+    queryKey: ["admin", "camaras", casaId],
+    queryFn: () => adminCamaras.deCasa(casaId),
+    // Mientras se vacía la memoria externa, se va viendo cuánto falta
+    refetchInterval: (x) => (x.state.data?.camaras.some((c) => c.nube?.vaciando) ? 3000 : false),
+  });
   const [direccion, setDireccion] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
   const [aBorrar, setABorrar] = useState<CamaraAdmin | null>(null);
   const [borrando, setBorrando] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [vaciar, setVaciar] = useState(false);
   const [apagarNube, setApagarNube] = useState(false);
   const [probando, setProbando] = useState(false);
   const [prueba, setPrueba] = useState<{ ok: boolean; mensaje: string } | null>(null);
@@ -152,7 +159,7 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
               <Text variant="bodySmall">
                 {datos.ajustes.memoriaExternaSiempre
                   ? "Guarda todo el movimiento, haya o no alarma."
-                  : "Guarda mientras la alarma está armada, desde 5 minutos antes hasta 5 después. Si no la arman, no guarda nada."}
+                  : "Guarda mientras la alarma está armada, desde 1 minuto antes hasta 5 después. Si no la arman, no guarda nada."}
               </Text>
             </View>
           ) : null}
@@ -162,6 +169,7 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
               <View key={c.id}>
                 <Text variant="bodySmall">
                   {c.nombre}: {gigas(c.nube!.bytes)}
+                  {c.nube!.vaciando ? " · vaciando…" : ""}
                   {c.nube!.copiaHasta ? ` · copiado hasta ${fechaBreve(c.nube!.copiaHasta.slice(0, 10))} ${c.nube!.copiaHasta.slice(11, 16)}` : " · todavía no se copió nada"}
                 </Text>
                 {datos.ajustes.memoriaExterna && c.nube!.copiaError ? (
@@ -171,6 +179,11 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
                 ) : null}
               </View>
             ))}
+          {datos.camaras.some(tieneGrabaciones) ? (
+            <Button mode="text" compact icon="delete-sweep-outline" textColor={colores.peligro} onPress={() => setVaciar(true)} style={{ alignSelf: "flex-start" }}>
+              Vaciar memoria
+            </Button>
+          ) : null}
           {datos.nubeDisponible ? (
             <Button mode="text" compact icon="cloud-check-outline" loading={probando} disabled={probando} onPress={() => void probarNube()} style={{ alignSelf: "flex-start" }}>
               Probar Backblaze
@@ -238,6 +251,18 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
             </Button>
           </Dialog.Actions>
         </Dialog>
+        {vaciar && datos ? (
+          <VaciarMemoria
+            camaras={datos.camaras.filter(tieneGrabaciones)}
+            alCerrar={() => setVaciar(false)}
+            alVaciar={(mensaje) => {
+              setVaciar(false);
+              setAviso(mensaje);
+              qc.invalidateQueries({ queryKey: ["admin", "camaras", casaId] });
+              qc.invalidateQueries({ queryKey: ["grabaciones"] });
+            }}
+          />
+        ) : null}
         <Dialog visible={apagarNube} onDismiss={() => setApagarNube(false)}>
           <Dialog.Title>¿Apagar la memoria externa?</Dialog.Title>
           <Dialog.Content>

@@ -292,8 +292,13 @@ tiene, 503 `nube_no_configurada`). Con `EXTERNA`, `memoria` es null y viene `nub
 Por ese WebSocket el servidor manda fMP4 (binario) y `{tipo:"formato",mime}` | `{tipo:"hora",m,r}` (el segundo `m` del video es la hora `r`) |
 `{tipo:"fin"}` | `{tipo:"error",mensaje}`; la app manda `{tipo:"pausa"}` | `{tipo:"seguir"}`.
 
+Descargar (hasta 10 min, la guardia no): `POST /api/camaras/:id/grabaciones/descarga` `{desde, hasta, origen?}` → 202 `{id}`;
+`GET /api/camaras/descargas/:id` → `{estado:"preparando"|"listo"|"error", avance, mensaje, bytes, url}`; `DELETE` lo cancela. `url` es
+`GET /api/camaras/descarga/:pase` (sin sesión, vence a los 30 min) → MP4. Vaciar (admin): `POST /api/camaras/admin/:id/vaciar`
+`{origen:"INTERNA"|"EXTERNA"}`.
+
 Memoria externa: `Casa.memoriaExterna` la prende el admin (`PUT casa/:casaId/ajustes` `{memoriaExterna?, memoriaExternaSiempre?}`;
-con `memoriaExternaSiempre: false`, que es lo inicial, guarda solo lo grabado con la alarma armada ± 5 min). El servidor copia lo que graba la
+con `memoriaExternaSiempre: false`, que es lo inicial, guarda solo lo grabado con la alarma armada, de 1 min antes a 5 después). El servidor copia lo que graba la
 tarjeta (backend/src/modules/camaras/copia.ts) a Backblaze B2 y guarda 30 días; `POST /api/camaras/admin/nube/probar` → `{ok, mensaje}`.
 `GET /api/camaras/casa/:casaId` suma `memoriaExterna` a cada cámara, y el del admin `nubeDisponible` y, por cámara, `nube:{bytes, copiaHasta, copiaEn, copiaError}`.
 

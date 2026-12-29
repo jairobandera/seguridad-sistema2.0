@@ -139,6 +139,11 @@ export async function memoriaDe(cliente: PedidorDvrip): Promise<Memoria | null> 
   };
 }
 
+/** Borra TODAS las grabaciones de la tarjeta (la formatea). No se puede deshacer. */
+export async function vaciarTarjeta(cliente: PedidorDvrip): Promise<void> {
+  await cliente.pedir(MENSAJES.DISCO, "OPStorageManager", { Action: "Clear", PartNo: 0, SerialNo: 0, Type: "Data" });
+}
+
 // ---------------------------------------------------------------------------
 // Video de la cámara → cuadros
 // ---------------------------------------------------------------------------
@@ -312,6 +317,7 @@ export class ReproductorGrabacion {
   private async reproducirArchivo(a: Archivo, conversor: ConversorGrabacion): Promise<boolean> {
     const separador = new SeparadorCuadros();
     let huboVideo = false;
+    let llegoAlFinal = false;
     let ultimoDato = Date.now();
     let resolver!: () => void;
     let rechazar!: (e: Error) => void;
@@ -331,10 +337,15 @@ export class ReproductorGrabacion {
       inactividadMs: 60 * 60_000,
       alVideo: (datos) => {
         ultimoDato = Date.now();
+        if (llegoAlFinal) return;
         if (!datos.length) return resolver();
         try {
           for (const c of separador.agregar(datos)) {
-            if (c.tipo === "completo" && c.momento > this.o.hasta) return resolver();
+            if (c.tipo === "completo" && c.momento > this.o.hasta) {
+              // Lo que ya venía en camino es de después de la hora pedida
+              llegoAlFinal = true;
+              return resolver();
+            }
             if (this.terminado) return;
             if (this.o.alCuadro) this.o.alCuadro(c, a);
             else emitir(conversor.agregar(c));

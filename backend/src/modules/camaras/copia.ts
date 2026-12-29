@@ -30,7 +30,8 @@ const DIA_MS = 86_400_000;
 /** Las cámaras mandan una imagen completa cada varios segundos: para retomar se pide desde un poco antes */
 const RETOMAR_ANTES_MS = 10_000;
 /** Con "solo con alarma": cuánto se guarda antes de armar y después de desarmar */
-export const MARGEN_ALARMA_MS = 5 * 60_000;
+export const ANTES_DE_ARMAR_MS = 60_000;
+export const DESPUES_DE_DESARMAR_MS = 5 * 60_000;
 /** Un archivo que la cámara no puede entregar se saltea después de estos intentos */
 const MAX_FALLOS = 3;
 
@@ -55,10 +56,10 @@ const claveDe = (c: Camara, t: Trozo) =>
 async function elegirConAlarma(camara: Camara, archivos: Archivo[], adelanto: number) {
   const ahora = Date.now();
   const real = (t: string) => aMs(t) - adelanto;
-  const periodos = await periodosArmada(camara.casaId, real(archivos[0].desde) - MARGEN_ALARMA_MS, ahora);
-  const conAlarma = (a: Archivo) => periodos.some((p) => real(a.hasta) > p.desde - MARGEN_ALARMA_MS && real(a.desde) < p.hasta + MARGEN_ALARMA_MS);
-  // Lo de los últimos minutos sin alarma todavía no se descarta: si la arman ahora, entra en el margen
-  const decididos = archivos.filter((a) => conAlarma(a) || real(a.hasta) < ahora - MARGEN_ALARMA_MS);
+  const periodos = await periodosArmada(camara.casaId, real(archivos[0].desde) - DESPUES_DE_DESARMAR_MS, ahora);
+  const conAlarma = (a: Archivo) => periodos.some((p) => real(a.hasta) > p.desde - ANTES_DE_ARMAR_MS && real(a.desde) < p.hasta + DESPUES_DE_DESARMAR_MS);
+  // Lo del último rato sin alarma todavía no se descarta: si la arman ahora, entra en el margen
+  const decididos = archivos.filter((a) => conAlarma(a) || real(a.hasta) < ahora - ANTES_DE_ARMAR_MS);
   return { copiar: decididos.filter(conAlarma), revisadoHasta: decididos.at(-1)?.hasta ?? null };
 }
 

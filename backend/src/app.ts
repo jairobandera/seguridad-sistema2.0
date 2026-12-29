@@ -14,6 +14,7 @@ import { dispositivosRouter } from "./modules/dispositivos/dispositivos.routes";
 import { guardiaRouter } from "./modules/guardia/guardia.routes";
 import { adminRouter } from "./modules/admin/admin.routes";
 import { camarasRouter } from "./modules/camaras/camaras.routes";
+import { enviarDescarga } from "./modules/camaras/descargas";
 
 export function crearApp() {
   const app = express();
@@ -68,6 +69,9 @@ export function crearApp() {
 
   app.use("/auth", authRouter);
   app.use("/api/dispositivos", dispositivosRouter); // /provision es público; el resto autentica adentro
+
+  // El navegador del celular baja el archivo: entra con un pase al azar que vence, no con la sesión
+  app.get("/api/camaras/descarga/:pase", enviarDescarga);
 
   app.use("/api", autenticar);
   app.use("/api", meRouter);
