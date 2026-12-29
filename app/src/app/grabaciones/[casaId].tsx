@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
-import { Appbar, Button, Card, Icon, IconButton, Snackbar, Text, TouchableRipple, useTheme } from "react-native-paper";
+import { Appbar, Button, Card, Icon, IconButton, SegmentedButtons, Snackbar, Text, TouchableRipple, useTheme } from "react-native-paper";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -20,6 +20,8 @@ const ORIGENES: OpcionSelector<OrigenGrabacion>[] = [
   { valor: "INTERNA", texto: "Memoria interna" },
   { valor: "EXTERNA", texto: "Memoria externa", deshabilitada: true, nota: "Próximamente" },
 ];
+
+const VELOCIDADES = [0.5, 1, 1.5, 2];
 
 const horas = (desde: number, hasta: number): OpcionSelector<number>[] =>
   Array.from({ length: hasta - desde + 1 }, (_, i) => ({ valor: desde + i, texto: `${String(desde + i).padStart(2, "0")}:00` }));
@@ -70,6 +72,8 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
   const [video, setVideo] = useState<{ n: number; desde: string } | null>(null);
   const [posicion, setPosicion] = useState<number | null>(null);
   const [pausado, setPausado] = useState(false);
+  const [velocidad, setVelocidad] = useState(1);
+  const [mesVisto, setMesVisto] = useState<string | null>(null);
   const [completa, setCompleta] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
   const control = useRef<ControlGrabacion>(null);
@@ -83,6 +87,23 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
     refetchOnWindowFocus: false,
     retry: false,
   });
+
+  // Días con grabaciones del mes que se está mirando en el calendario
+  const qDias = useQuery({
+    queryKey: ["grabaciones", "dias", form.origen, form.camaraId, mesVisto],
+    queryFn: () => camaras.diasConGrabaciones(form.camaraId, mesVisto!, form.origen),
+    enabled: eligiendo && !!mesVisto,
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const leyendaDias = qDias.isFetching
+    ? { texto: "Buscando qué días tienen grabaciones…" }
+    : qDias.error
+      ? { texto: "No se pudo consultar a la cámara qué días tienen grabaciones" }
+      : qDias.data?.dias.length
+        ? { texto: "Días con grabaciones", punto: true }
+        : { texto: "No hay grabaciones en este mes" };
 
   const dia = aMs(`${filtro.fecha} 00:00:00`);
   const inicio = dia + filtro.desde * 3_600_000;
@@ -187,7 +208,16 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
                 opciones={lista.map((c) => ({ valor: c.id, texto: c.nombre }))}
                 alCambiar={(id) => cambiar({ camaraId: id })}
               />
-              <SelectorFecha etiqueta="Fecha" valor={form.fecha} minima={sumarDias(hoy, -90)} maxima={hoy} alCambiar={(fecha) => cambiar({ fecha })} />
+              <SelectorFecha
+                etiqueta="Fecha"
+                valor={form.fecha}
+                minima={sumarDias(hoy, -90)}
+                maxima={hoy}
+                alCambiar={(fecha) => cambiar({ fecha })}
+                alVerMes={setMesVisto}
+                marcados={qDias.data?.dias}
+                leyenda={leyendaDias}
+              />
               <View style={{ flexDirection: "row", gap: 12 }}>
                 <Selector
                   etiqueta="Desde"
@@ -231,6 +261,7 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
               desde={video.desde}
               hasta={aTexto(fin)}
               pausado={pausado}
+              velocidad={velocidad}
               alAvanzar={setPosicion}
               alSaltarFuera={saltarFuera}
               alTerminar={terminar}
@@ -265,6 +296,15 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
                 accessibilityLabel="Salir de pantalla completa"
               />
               <View style={estilos.botonesCompleta}>{botones("#FFFFFF")}</View>
+              <Button
+                mode="contained-tonal"
+                compact
+                style={estilos.velocidadCompleta}
+                onPress={() => setVelocidad(VELOCIDADES[(VELOCIDADES.indexOf(velocidad) + 1) % VELOCIDADES.length])}
+                accessibilityLabel={`Velocidad ${velocidad}x. Tocar para cambiar`}
+              >
+                {velocidad}x
+              </Button>
             </>
           ) : null}
         </View>
@@ -283,7 +323,13 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
           ) : tramos.length ? (
             <>
               {botones()}
-              <LineaTiempo key={`${inicio}-${fin}`} tramos={tramos} inicio={inicio} fin={fin} posicion={posicion} salto={video?.n ?? 0} alElegir={irA} />
+              <SegmentedButtons
+                density="small"
+                value={String(velocidad)}
+                onValueChange={(x) => setVelocidad(Number(x))}
+                buttons={VELOCIDADES.map((x) => ({ value: String(x), label: x === 1 ? "Normal" : `${x}x`, accessibilityLabel: `Velocidad ${x}x` }))}
+              />
+              <LineaTiempo key={`${inicio}-${fin}`} tramos={tramos} inicio={inicio} fin={fin} posicion={posicion} alElegir={irA} />
             </>
           ) : (
             <Text style={estilos.mensaje}>
@@ -311,6 +357,7 @@ const estilos = StyleSheet.create({
   centro: { alignItems: "center", justifyContent: "center" },
   botones: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   botonesCompleta: { position: "absolute", bottom: 8, left: 0, right: 0 },
+  velocidadCompleta: { position: "absolute", bottom: 20, right: 16 },
   reloj: { position: "absolute", top: 8, left: 8, backgroundColor: "rgba(0,0,0,0.55)", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 4 },
   textoReloj: { color: "#FFFFFF", fontSize: 12, fontWeight: "700", fontVariant: ["tabular-nums"] },
   resumen: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 12 },

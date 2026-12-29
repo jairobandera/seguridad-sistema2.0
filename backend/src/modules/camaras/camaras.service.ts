@@ -9,7 +9,7 @@ import { ClienteOnvif, ErrorOnvif } from "./onvif";
 import { ClienteDvrip, ErrorDvrip } from "./dvrip";
 import { armarUrlRtsp, Calidad, esDvrip, marcaDe } from "./marcas";
 import { fotoStream, go2rtcConfigurado, nombreStream, probarRtsp, registrarStream, borrarStream } from "./go2rtc";
-import { Archivo, archivosDelDia, juntarTramos, memoriaDe, ReproductorGrabacion, SalidaVideo } from "./grabaciones";
+import { Archivo, archivosDelDia, diasDelMes, juntarTramos, memoriaDe, ReproductorGrabacion, SalidaVideo } from "./grabaciones";
 
 /** Lo mínimo para conectarse a una cámara (sirve también para probar una que todavía no se guardó). */
 export interface ConfigCamara {
@@ -215,7 +215,7 @@ export async function olvidarCamara(camaraId: number, borrarDeGo2rtc = false) {
   clientesDvrip.get(camaraId)?.cliente.cerrar();
   clientesDvrip.delete(camaraId);
   fotos.delete(camaraId);
-  for (const k of archivosPorDia.keys()) if (k.startsWith(`${camaraId}|`)) archivosPorDia.delete(k);
+  for (const m of [archivosPorDia, diasPorMes]) for (const k of m.keys()) if (k.startsWith(`${camaraId}|`)) m.delete(k);
   for (const k of rutasOnvif.keys()) if (k.startsWith(`${camaraId}|`)) rutasOnvif.delete(k);
   if (borrarDeGo2rtc) await borrarStream(nombreStream(camaraId));
 }
@@ -301,6 +301,22 @@ export async function grabacionesDelDia(camara: Camara, fecha: string) {
   const { c, d } = await conexionGrabaciones(camara);
   const memoria = await conOnvif(() => memoriaDe(clienteDvrip(c, d)));
   return { fecha, memoria, tramos: memoria ? juntarTramos(await archivosGrabados(camara, fecha)) : [] };
+}
+
+const DIAS_VIGENCIA_MS = 5 * 60_000;
+const diasPorMes = new Map<string, { dias: string[]; en: number }>();
+
+/** Días del mes con grabaciones, para marcarlos en el calendario. */
+export async function diasConGrabaciones(camara: Camara, mes: string): Promise<string[]> {
+  const ahora = Date.now();
+  for (const [k, v] of diasPorMes) if (ahora - v.en > DIAS_VIGENCIA_MS) diasPorMes.delete(k);
+  const clave = `${camara.id}|${mes}`;
+  const guardado = diasPorMes.get(clave);
+  if (guardado) return guardado.dias;
+  const { c, d } = await conexionGrabaciones(camara);
+  const dias = await conOnvif(() => diasDelMes(clienteDvrip(c, d), mes));
+  diasPorMes.set(clave, { dias, en: Date.now() });
+  return dias;
 }
 
 export interface PedidoGrabacion {

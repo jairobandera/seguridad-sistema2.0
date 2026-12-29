@@ -283,6 +283,14 @@ Ver (miembros de la casa, admin y guardia solo si `Casa.guardiaVeCamaras`):
 Video en vivo: WebSocket `GET /api/camaras/video?pase=…`. El backend lo empalma con go2rtc (`/api/ws?src=cam{id}`):
 la app manda `{"type":"mse","value":"<códecs>"}` y recibe `{"type":"mse","value":"video/mp4; codecs=…"}` y luego pedazos fMP4 binarios.
 
+Grabaciones de la tarjeta SD (mismos permisos; solo `ICSEE_DVRIP`, las otras dan 400 `sin_grabaciones`). Las horas son las del
+reloj de la cámara, sin zona horaria. `origen` = `INTERNA` (por defecto) | `EXTERNA` (400 `sin_memoria_externa`):
+`GET /api/camaras/:id/grabaciones?fecha=AAAA-MM-DD` → `{origen, fecha, memoria:{totalMb, libreMb, desde}|null, tramos:[{desde, hasta}]}`,
+`GET /api/camaras/:id/grabaciones/dias?mes=AAAA-MM` → `{mes, dias:["AAAA-MM-DD"]}`,
+`POST /api/camaras/:id/grabaciones/sesion` `{desde, hasta}` (`"AAAA-MM-DD HH:MM:SS"`, mismo día) → `{url:"/api/camaras/grabacion?pase=…", venceEn}`.
+Por ese WebSocket el servidor manda fMP4 (binario) y `{tipo:"formato",mime}` | `{tipo:"hora",m,r}` (el segundo `m` del video es la hora `r`) |
+`{tipo:"fin"}` | `{tipo:"error",mensaje}`; la app manda `{tipo:"pausa"}` | `{tipo:"seguir"}`.
+
 Admin (`/api/camaras/admin/…`): `GET casa/:casaId` → `{ajustes:{direccionPublica, guardiaVeCamaras, ipPublicaPlaca}, videoDisponible, camaras:[…con ipLocal, puertos, usuario, tienePassword, rutaRtsp, calidad]}`,
 `PUT casa/:casaId/ajustes` `{direccionPublica?, guardiaVeCamaras?}`, `POST casa/:casaId` (máx. 16 por casa), `PUT :id`, `DELETE :id`
 (`password`: sin mandar = no cambia, `""` = sin clave; se guarda cifrada y nunca se devuelve),

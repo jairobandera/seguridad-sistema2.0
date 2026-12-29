@@ -13,6 +13,9 @@ export function SelectorFecha({
   minima,
   maxima,
   alCambiar,
+  alVerMes,
+  marcados,
+  leyenda,
   style,
 }: {
   etiqueta: string;
@@ -20,6 +23,12 @@ export function SelectorFecha({
   minima: string;
   maxima: string;
   alCambiar: (fecha: string) => void;
+  /** Se abrió el calendario o se cambió de mes ("AAAA-MM"): sirve para buscar qué días marcar */
+  alVerMes?: (mes: string) => void;
+  /** Días con un punto de color */
+  marcados?: string[];
+  /** Texto debajo del calendario; con `punto` se muestra al lado del punto de color */
+  leyenda?: { texto: string; punto?: boolean };
   style?: StyleProp<ViewStyle>;
 }) {
   const tema = useTheme();
@@ -29,9 +38,13 @@ export function SelectorFecha({
   const dias = new Date(Date.UTC(anio, numMes, 0)).getUTCDate();
   // La semana empieza el lunes
   const huecos = (new Date(Date.UTC(anio, numMes - 1, 1)).getUTCDay() + 6) % 7;
+  const verMes = (m: string) => {
+    setMes(m);
+    alVerMes?.(m);
+  };
   const mover = (n: number) => {
     const d = new Date(Date.UTC(anio, numMes - 1 + n, 1));
-    setMes(`${d.getUTCFullYear()}-${dos(d.getUTCMonth() + 1)}`);
+    verMes(`${d.getUTCFullYear()}-${dos(d.getUTCMonth() + 1)}`);
   };
 
   return (
@@ -42,7 +55,7 @@ export function SelectorFecha({
         icono="calendar"
         style={style}
         onPress={() => {
-          setMes(valor.slice(0, 7));
+          verMes(valor.slice(0, 7));
           setAbierto(true);
         }}
       />
@@ -71,13 +84,14 @@ export function SelectorFecha({
                 const fecha = `${mes}-${dos(i + 1)}`;
                 const apagado = fecha < minima || fecha > maxima;
                 const elegido = fecha === valor;
+                const marcado = marcados?.includes(fecha) ?? false;
                 return (
                   <Pressable
                     key={fecha}
                     disabled={apagado}
                     style={estilos.celda}
                     accessibilityRole="button"
-                    accessibilityLabel={fechaLarga(fecha)}
+                    accessibilityLabel={fechaLarga(fecha) + (marcado ? ", con grabaciones" : "")}
                     accessibilityState={{ selected: elegido, disabled: apagado }}
                     onPress={() => {
                       alCambiar(fecha);
@@ -86,11 +100,18 @@ export function SelectorFecha({
                   >
                     <View style={[estilos.dia, elegido ? { backgroundColor: tema.colors.primary } : null]}>
                       <Text style={{ color: elegido ? tema.colors.onPrimary : tema.colors.onSurface, opacity: apagado ? 0.35 : 1 }}>{i + 1}</Text>
+                      {marcado ? <View style={[estilos.punto, estilos.puntoDia]} /> : null}
                     </View>
                   </Pressable>
                 );
               })}
             </View>
+            {leyenda ? (
+              <View style={estilos.leyenda}>
+                {leyenda.punto ? <View style={estilos.punto} /> : null}
+                <Text variant="bodySmall">{leyenda.texto}</Text>
+              </View>
+            ) : null}
           </Dialog.Content>
           <Dialog.Actions>
             <Button onPress={() => setAbierto(false)}>Cancelar</Button>
@@ -105,5 +126,8 @@ const estilos = StyleSheet.create({
   mes: { flexDirection: "row", alignItems: "center" },
   grilla: { flexDirection: "row", flexWrap: "wrap" },
   celda: { width: `${100 / 7}%`, height: 42, alignItems: "center", justifyContent: "center" },
+  punto: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#22C55E" },
+  puntoDia: { position: "absolute", bottom: 3 },
+  leyenda: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 8, minHeight: 20 },
   dia: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
 });

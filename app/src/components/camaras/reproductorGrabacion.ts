@@ -5,9 +5,10 @@ import { ZOOM_JS } from "./reproductor";
  * pedazos y a qué hora de la cámara corresponde cada parte: el video sale seguido y los ratos sin grabar se saltean.
  *
  * Avisa a la app: reproduciendo | tiempo {r} | fin | corte {r} | fuera {r} | error {mensaje} | formato
- * (r = hora de la cámara en milisegundos). La app la maneja con window.guardiel.pausar(sí/no) y saltar(segundos).
+ * (r = hora de la cámara en milisegundos). La app la maneja con window.guardiel.pausar(sí/no), saltar(segundos)
+ * y velocidad(0.5 a 2).
  */
-export function htmlGrabacion(urlWs: string, pausado: boolean): string {
+export function htmlGrabacion(urlWs: string, pausado: boolean, velocidad: number): string {
   return `<!DOCTYPE html>
 <html><head>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
@@ -24,9 +25,12 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 (function () {
   var ADELANTO_MAX = 25, ADELANTO_MIN = 10, GUARDAR_ATRAS = 40;
   var v = document.getElementById("v");
-  var pausado = ${pausado ? "true" : "false"};
+  var pausado = ${pausado ? "true" : "false"}, velocidad = ${Number(velocidad)};
   var horas = [], cola = [], sb = null, ws = null;
   var empezo = false, frenado = false, termino = false, cortado = false, cerrado = false, ultimo = -1;
+
+  function aplicarVelocidad() { v.defaultPlaybackRate = velocidad; v.playbackRate = velocidad; }
+  aplicarVelocidad();
 
   function avisar(m) { try { window.ReactNativeWebView.postMessage(JSON.stringify(m)); } catch (e) {} }
   function salir(m) { if (cerrado) return; cerrado = true; avisar(m); if (ws) ws.close(); }
@@ -101,8 +105,10 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
     if (cerrado) return;
     seguir();
     var a = adelanto();
-    if (!frenado && a > ADELANTO_MAX) { frenado = true; mandar("pausa"); }
-    else if (frenado && a < ADELANTO_MIN) { frenado = false; mandar("seguir"); }
+    // Más rápido se gasta antes lo descargado: se guarda más por adelantado
+    var factor = Math.max(1, velocidad);
+    if (!frenado && a > ADELANTO_MAX * factor) { frenado = true; mandar("pausa"); }
+    else if (frenado && a < ADELANTO_MIN * factor) { frenado = false; mandar("seguir"); }
     if (!pausado && v.paused && !v.ended && a > 0) v.play().catch(function () {});
     if (horas.length && Math.abs(v.currentTime - ultimo) > 0.4) {
       ultimo = v.currentTime;
@@ -121,6 +127,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 
   window.guardiel = {
     pausar: function (si) { pausado = si; if (si) v.pause(); else revisar(); },
+    velocidad: function (x) { velocidad = x; aplicarVelocidad(); revisar(); },
     saltar: function (seg) {
       var destino = v.currentTime + seg, b = v.buffered;
       for (var i = 0; i < b.length; i++) {

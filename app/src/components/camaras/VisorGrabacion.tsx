@@ -24,6 +24,8 @@ interface Props {
   desde: string;
   hasta: string;
   pausado: boolean;
+  /** 1 = normal */
+  velocidad: number;
   /** Hora de la cámara que se está viendo (en ms) */
   alAvanzar: (ms: number) => void;
   /** El salto pedido queda fuera de lo que ya se descargó */
@@ -34,7 +36,7 @@ interface Props {
 }
 
 /** Reproduce una grabación. Si se corta la conexión, sigue solo desde donde quedó (hasta 3 veces seguidas). */
-export function VisorGrabacion({ camaraId, origen, desde, hasta, pausado, alAvanzar, alSaltarFuera, alTerminar, style, ref }: Props) {
+export function VisorGrabacion({ camaraId, origen, desde, hasta, pausado, velocidad, alAvanzar, alSaltarFuera, alTerminar, style, ref }: Props) {
   const web = useRef<ComponentRef<typeof WebView>>(null);
   const [pedido, setPedido] = useState({ desde, intento: 0 });
   const [fuente, setFuente] = useState<{ intento: number; html: string } | null>(null);
@@ -43,6 +45,7 @@ export function VisorGrabacion({ camaraId, origen, desde, hasta, pausado, alAvan
   const reintentos = useRef(0);
   const ultimaHora = useRef<number | null>(null);
   const pausadoRef = useRef(pausado);
+  const velocidadRef = useRef(velocidad);
 
   useImperativeHandle(ref, () => ({
     saltar: (s) => web.current?.injectJavaScript(`window.guardiel && window.guardiel.saltar(${Number(s)}); true;`),
@@ -52,6 +55,11 @@ export function VisorGrabacion({ camaraId, origen, desde, hasta, pausado, alAvan
     pausadoRef.current = pausado;
     web.current?.injectJavaScript(`window.guardiel && window.guardiel.pausar(${pausado}); true;`);
   }, [pausado]);
+
+  useEffect(() => {
+    velocidadRef.current = velocidad;
+    web.current?.injectJavaScript(`window.guardiel && window.guardiel.velocidad(${velocidad}); true;`);
+  }, [velocidad]);
 
   // En segundo plano se frena para no gastar datos; al volver sigue como estaba
   useEffect(() => {
@@ -66,7 +74,7 @@ export function VisorGrabacion({ camaraId, origen, desde, hasta, pausado, alAvan
     camaras
       .sesionGrabacion(camaraId, { desde: pedido.desde, hasta, origen })
       .then((s) => {
-        if (!cancelado) setFuente({ intento: pedido.intento, html: htmlGrabacion(`${WS_BASE}${s.url}`, pausadoRef.current) });
+        if (!cancelado) setFuente({ intento: pedido.intento, html: htmlGrabacion(`${WS_BASE}${s.url}`, pausadoRef.current, velocidadRef.current) });
       })
       .catch((e) => {
         if (cancelado) return;

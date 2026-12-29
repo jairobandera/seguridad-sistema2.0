@@ -32,7 +32,7 @@ import { firmarAcceso } from "../src/core/auth/tokens";
 import { crearApp } from "../src/app";
 import { ClienteDvrip } from "../src/modules/camaras/dvrip";
 import { olvidarCamara } from "../src/modules/camaras/camaras.service";
-import { archivosDelDia, ConversorGrabacion, juntarTramos, memoriaDe, ReproductorGrabacion, SalidaVideo, SeparadorCuadros } from "../src/modules/camaras/grabaciones";
+import { archivosDelDia, ConversorGrabacion, diasDelMes, juntarTramos, memoriaDe, ReproductorGrabacion, SalidaVideo, SeparadorCuadros } from "../src/modules/camaras/grabaciones";
 import { cerrarVideoGrabaciones, iniciarVideoGrabaciones } from "../src/modules/camaras/grabaciones.ws";
 import { aAvcc, separarNal } from "../src/modules/camaras/mp4";
 import { ArchivoFalso, crearCamaraFalsa, cuadroCompleto, cuadroParcial, cuadroSonido } from "./camara-icsee-falsa";
@@ -104,6 +104,27 @@ describe("tarjeta SD", () => {
     expect(await archivosDelDia(k, "2026-12-22")).toHaveLength(150);
     expect(await archivosDelDia(k, "2026-12-23")).toEqual([]);
     expect(await memoriaDe(k)).toEqual({ totalMb: 58313, libreMb: 1024, desde: "2026-12-22 08:00:00" });
+    k.cerrar();
+    camara.cerrar();
+  });
+
+  it("encuentra los días del mes con grabaciones sin recorrer todos los archivos", async () => {
+    const texto = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+    const varios = (dia: number, n: number) =>
+      Array.from({ length: n }, (_, i) => ({ desde: texto(Date.UTC(2026, 11, dia, 1, i)), hasta: texto(Date.UTC(2026, 11, dia, 1, i, 30)) }));
+    const lista = [
+      { desde: "2026-11-30 23:59:50", hasta: "2026-12-01 00:00:00" }, // termina justo a medianoche: no es de diciembre
+      ...varios(3, 200),
+      { desde: "2026-12-07 23:59:50", hasta: "2026-12-08 00:00:20" },
+      ...varios(20, 70),
+      ...varios(31, 2),
+    ];
+    const camara = await crearCamaraFalsa({ archivos: lista, segundo });
+    const k = new ClienteDvrip(conexion(camara.puerto));
+    const pedidos = vi.spyOn(k, "pedir");
+    expect(await diasDelMes(k, "2026-12")).toEqual(["2026-12-03", "2026-12-07", "2026-12-08", "2026-12-20", "2026-12-31"]);
+    expect(pedidos.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(await diasDelMes(k, "2026-10")).toEqual([]);
     k.cerrar();
     camara.cerrar();
   });
@@ -212,6 +233,16 @@ describe("API de grabaciones", () => {
     expect((await sesion(1, { desde: rango.hasta, hasta: rango.desde })).status).toBe(400);
     expect((await sesion(1, { ...rango, hasta: "2026-12-23 10:00:00" })).status).toBe(400);
     expect((await sesion(1, { ...rango, desde: "2026-12-22 25:00:00" })).status).toBe(400);
+  });
+
+  it("dice qué días del mes tienen grabaciones, con los mismos permisos", async () => {
+    const dias = (id: number, q: string) => request(app).get(`/api/camaras/9/grabaciones/dias?${q}`).set(con(id));
+    expect((await dias(1, "mes=2026-12")).body).toEqual({ mes: "2026-12", dias: ["2026-12-22"] });
+    expect((await dias(1, "mes=2026-13")).status).toBe(400);
+    expect((await dias(1, "mes=2026-12&origen=EXTERNA")).body.error).toBe("sin_memoria_externa");
+    expect((await dias(2, "mes=2026-12")).status).toBe(404);
+    // La guardia, solo con permiso del cliente
+    expect((await dias(3, "mes=2026-12")).status).toBeGreaterThanOrEqual(403);
   });
 
   it("las cámaras de otro tipo avisan que no se puede", async () => {

@@ -16,6 +16,7 @@ import {
   controlarCamara,
   crearPase,
   crearPaseGrabacion,
+  diasConGrabaciones,
   fotoCamara,
   grabacionesDelDia,
   olvidarCamara,
@@ -112,6 +113,16 @@ camarasRouter.get("/:id/grabaciones", async (req, res) => {
   const { fecha, origen } = z.object({ fecha: fechaGrabacion, origen: origenGrabacion }).parse(req.query);
   soloInterna(origen);
   res.json({ origen, ...(await grabacionesDelDia(camara, fecha)) });
+});
+
+/** Días del mes con algo grabado (los puntos del calendario). */
+camarasRouter.get("/:id/grabaciones/dias", async (req, res) => {
+  const camara = await camaraVisible(usuarioDe(req), leerId(req.params.id));
+  const { mes, origen } = z
+    .object({ mes: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/, "Mes inválido"), origen: origenGrabacion })
+    .parse(req.query);
+  soloInterna(origen);
+  res.json({ mes, dias: await diasConGrabaciones(camara, mes) });
 });
 
 /** Pase de un solo uso para ver una grabación (WebSocket en /api/camaras/grabacion?pase=...). */

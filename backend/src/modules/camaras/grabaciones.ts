@@ -33,28 +33,58 @@ const POR_PAGINA = 64; // la cámara devuelve como mucho 64 archivos por pedido
 const MAX_PAGINAS = 60;
 const SIN_ARCHIVOS = [109, 119];
 
+/** Una página de archivos (los primeros 64 del rango, en orden). Lista vacía = no hay nada grabado. */
+async function pedirArchivos(cliente: PedidorDvrip, desde: string, hasta: string) {
+  try {
+    const r = await cliente.pedir(MENSAJES.ARCHIVOS, "OPFileQuery", {
+      BeginTime: desde,
+      EndTime: hasta,
+      Channel: 0,
+      DriverTypeMask: "0x0000FFFF",
+      Event: "*",
+      StreamType: "0x00000000",
+      Type: "h264",
+    });
+    return (Array.isArray(r.OPFileQuery) ? r.OPFileQuery : []) as { FileName?: string; BeginTime?: string; EndTime?: string }[];
+  } catch (err) {
+    if (err instanceof ErrorDvrip && err.ret !== undefined && SIN_ARCHIVOS.includes(err.ret)) return [];
+    throw err;
+  }
+}
+
+const diaSiguiente = (fecha: string) => aTexto(aMs(`${fecha} 00:00:00`) + 24 * 3_600_000).slice(0, 10);
+
+/**
+ * Días de un mes ("AAAA-MM") con algo grabado. Apenas aparece un día se salta al siguiente, sin recorrer todos sus
+ * archivos: son como mucho tantos pedidos como días con grabaciones, más uno.
+ */
+export async function diasDelMes(cliente: PedidorDvrip, mes: string): Promise<string[]> {
+  const dias = new Set<string>();
+  const fin = aTexto(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 1) - 1000);
+  for (let dia = `${mes}-01`; dia <= fin.slice(0, 10); ) {
+    const lista = await pedirArchivos(cliente, `${dia} 00:00:00`, fin);
+    let ultimo = dia;
+    for (const a of lista) {
+      if (!REGEX_MOMENTO.test(a.BeginTime ?? "") || !REGEX_MOMENTO.test(a.EndTime ?? "") || a.EndTime! <= a.BeginTime!) continue;
+      // Un archivo puede pasar la medianoche: cuenta para los dos días
+      for (const f of [a.BeginTime!.slice(0, 10), aTexto(aMs(a.EndTime!) - 1000).slice(0, 10)]) {
+        if (f.startsWith(mes)) dias.add(f);
+        if (f > ultimo) ultimo = f;
+      }
+    }
+    if (lista.length < POR_PAGINA) break;
+    dia = diaSiguiente(ultimo);
+  }
+  return [...dias].sort();
+}
+
 /** Archivos grabados que tocan ese día, ordenados. */
 export async function archivosDelDia(cliente: PedidorDvrip, fecha: string): Promise<Archivo[]> {
   const vistos = new Map<string, Archivo>();
   const fin = `${fecha} 23:59:59`;
   let desde = `${fecha} 00:00:00`;
   for (let i = 0; i < MAX_PAGINAS; i++) {
-    let r: Record<string, unknown>;
-    try {
-      r = await cliente.pedir(MENSAJES.ARCHIVOS, "OPFileQuery", {
-        BeginTime: desde,
-        EndTime: fin,
-        Channel: 0,
-        DriverTypeMask: "0x0000FFFF",
-        Event: "*",
-        StreamType: "0x00000000",
-        Type: "h264",
-      });
-    } catch (err) {
-      if (err instanceof ErrorDvrip && err.ret !== undefined && SIN_ARCHIVOS.includes(err.ret)) break;
-      throw err;
-    }
-    const lista = (Array.isArray(r.OPFileQuery) ? r.OPFileQuery : []) as { FileName?: string; BeginTime?: string; EndTime?: string }[];
+    const lista = await pedirArchivos(cliente, desde, fin);
     const antes = vistos.size;
     for (const a of lista) {
       if (!a.FileName || !REGEX_MOMENTO.test(a.BeginTime ?? "") || !REGEX_MOMENTO.test(a.EndTime ?? "")) continue;

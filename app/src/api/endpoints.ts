@@ -125,6 +125,9 @@ export const camaras = {
   rutaFoto: (id: number) => `/api/camaras/${id}/foto`,
   grabaciones: (id: number, fecha: string, origen: OrigenGrabacion) =>
     api<GrabacionesDia>(`/api/camaras/${id}/grabaciones?fecha=${fecha}&origen=${origen}`),
+  /** Días del mes ("AAAA-MM") con algo grabado */
+  diasConGrabaciones: (id: number, mes: string, origen: OrigenGrabacion) =>
+    api<{ mes: string; dias: string[] }>(`/api/camaras/${id}/grabaciones/dias?mes=${mes}&origen=${origen}`),
   /** Pase de un solo uso (60 s) para ver una grabación por WebSocket */
   sesionGrabacion: (id: number, d: { desde: string; hasta: string; origen: OrigenGrabacion }) =>
     api<{ url: string; venceEn: string }>(`/api/camaras/${id}/grabaciones/sesion`, { metodo: "POST", cuerpo: d }),
