@@ -1,7 +1,7 @@
 # AGENTS.md — Seguridad Residencial v2
 
 ## Arquitectura
-- `backend/`: Node 20, Express 5, TypeScript, Prisma 5 (**MySQL**), Socket.IO, broker MQTT embebido (aedes) en `/mqtt` (WebSocket) y TCP opcional (`MQTT_TCP_PORT`, 1884 en local), Expo Push, Twilio.
+- `backend/`: Node 22, Express 5, TypeScript, Prisma 5 (**PostgreSQL**), Socket.IO, broker MQTT embebido (aedes) en `/mqtt` (WebSocket) y TCP opcional (`MQTT_TCP_PORT`, 1884 en local), Expo Push, Twilio.
 - `app/`: Expo SDK 58 + Expo Router (`src/app/`), React Native Paper, TanStack Query, Zustand, react-native-ble-plx.
 - `firmware/seguridad_esp32/`: Arduino-ESP32 core 3.x, NimBLE-Arduino 2.x, ArduinoJson 7, esp-mqtt. Partición "Minimal SPIFFS".
 - **Contrato único**: `docs/protocolo.md`. Si cambiás un mensaje BLE/MQTT/Socket/API, actualizalo ahí y en los tres lados.
@@ -16,7 +16,7 @@
 
 ## Comandos
 ```bash
-# backend (XAMPP MySQL encendido)
+# backend (PostgreSQL local encendido)
 npx pnpm@10 install
 npx prisma migrate dev
 npx pnpm@10 dev

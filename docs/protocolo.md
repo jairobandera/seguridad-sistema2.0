@@ -133,7 +133,7 @@ solo a `dev/{deviceId}/cmd`.
   10 min. Cada 10 min (y al enchufar/desenchufar el cargador) se guarda una lectura en `LecturaBateria` (30 días).
 - Si el broker rechaza las credenciales (CONNACK 4 o 5) 20 veces seguidas (~2 min), la placa se considera
   desvinculada: borra sus credenciales MQTT y abre el Bluetooth. Si el backend no puede verificarlas por un
-  error propio (ej. MySQL caído) responde CONNACK 3 (servidor no disponible), que la placa no cuenta.
+  error propio (ej. la base caída) responde CONNACK 3 (servidor no disponible), que la placa no cuenta.
 - `bat` (0–100) y `mv` (milivoltios) solo vienen si la placa tiene batería conectada al divisor (GPIO34).
 - Batería baja: el backend avisa por push a la familia una vez al 20 % (`BATERIA_BAJA`, INFO) y otra al 10 %
   (ALERTA). Vuelve a avisar recién después de superar el 30 % (la cargaron).

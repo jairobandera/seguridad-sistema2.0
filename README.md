@@ -4,23 +4,44 @@ Sistema de alarma para casas: una placa **ESP32** con sensor magnético en la pu
 (API + tiempo real + broker MQTT) y una **app** para celular (Android/iOS) con tres tipos de usuario.
 
 ```
- Celular (app)  ──HTTP / WebSocket──►  Backend en tu PC  ──►  PostgreSQL (Supabase)
-                                          ▲
- Placa ESP32  ─────── MQTT (puerto 1884) ─┘
+ Celular (app) y panel web ──HTTPS / WebSocket──►  Backend  ──►  PostgreSQL
+ Placa ESP32 ───────────────MQTT sobre WSS (443)──►  (VPS)    ──►  go2rtc (video de las cámaras)
 ```
 
 | Carpeta | Qué es |
 |---|---|
-| `backend/` | Node 20 + Express 5 + TypeScript + Prisma (PostgreSQL) + Socket.IO + broker MQTT incluido (aedes) + Expo Push + Twilio |
+| `backend/` | Node 22 + Express 5 + TypeScript + Prisma (PostgreSQL) + Socket.IO + broker MQTT incluido (aedes) + Expo Push + Twilio |
 | `app/` | React Native + Expo SDK 58 (Expo Router, React Native Paper). Se compila en la nube con EAS |
 | `firmware/` | ESP32 con Arduino IDE (NimBLE, ArduinoJson, esp-mqtt) |
 | `docs/protocolo.md` | Contrato único: Bluetooth, MQTT, Socket.IO y API |
 
-Esta guía explica cómo **levantar todo en tu PC** (red local).
+El sistema real corre en una **VPS de Hostinger**: ver [Producción](#producción-vps). Los pasos 1 a 12 explican cómo
+**levantar todo en tu PC** (red local) para probar cambios sin tocar los datos reales.
+
+---
+
+## Producción (VPS)
+
+Todo está en el mismo servidor, administrado con **Coolify**:
+
+| Parte | Dónde | Detalle |
+|---|---|---|
+| Backend (API, tiempo real y MQTT) | `https://seguridad.pckairos.cloud` | Carpeta `backend/`, Node 22. Estado: `/api/health` |
+| Panel web | `https://guardiel.pckairos.cloud` | La misma app, compilada para web |
+| Placas | `wss://seguridad.pckairos.cloud/mqtt` | MQTT por el puerto 443, sin abrir otros |
+| Base de datos | Interna | **PostgreSQL 17**, base `apps`, esquema `guardiel`. No se puede entrar desde internet |
+| Video de las cámaras | Interno | go2rtc, solo lo usa el backend |
+
+- **Publicar el backend y el panel:** al subir cambios a la rama `main`, la VPS se actualiza sola en unos minutos.
+- **Publicar la app del celular:** ver [Actualizaciones de la app](#actualizaciones-de-la-app).
+- **Base de datos:** al arrancar, el backend aplica solo las migraciones nuevas (`prisma migrate deploy`).
+- **Variables** (claves, Twilio, etc.): se cargan en Coolify, nunca en el repositorio.
 
 ---
 
 ## Índice
+[Producción (VPS)](#producción-vps)
+
 1. [Qué necesitás](#1-qué-necesitás)
 2. [Primera vez: base de datos](#2-primera-vez-base-de-datos)
 3. [Primera vez: backend](#3-primera-vez-backend)
@@ -40,8 +61,8 @@ Esta guía explica cómo **levantar todo en tu PC** (red local).
 
 | Herramienta | Para qué |
 |---|---|
-| **Node.js 20 o más nuevo** | Backend y app |
-| Cuenta gratis en **https://supabase.com** | Base de datos (PostgreSQL en la nube; no se instala nada) |
+| **Node.js 22 o más nuevo** | Backend y app |
+| **PostgreSQL 17** (https://www.postgresql.org/download/windows) | Base de datos de prueba en tu PC, la misma versión que la VPS |
 | **Arduino IDE 2** + placa **esp32 by Espressif 3.x** | Grabar la placa |
 | Librerías **NimBLE-Arduino 2.x** (h2zero) y **ArduinoJson 7.x** (Benoit Blanchon) | Firmware |
 | Cuenta gratis en **https://expo.dev** | Compilar la app en la nube |
@@ -62,32 +83,24 @@ Esta guía explica cómo **levantar todo en tu PC** (red local).
 
 ## 2. Primera vez: base de datos
 
-La base es **PostgreSQL en Supabase** (gratis). Un solo proyecto tiene tres esquemas separados, cada uno con su
-usuario:
+En tu PC se usa un **PostgreSQL propio**, separado del de la VPS: así una prueba nunca toca los datos reales.
 
-| Esquema | Para qué | Usuario |
+| Esquema | Dónde | Para qué |
 |---|---|---|
-| `guardiel` | Producción (hoy en el VPS de pckairos.cloud, base `apps`) | `guardiel_prod` |
-| `desarrollo` | Probar en tu PC | `guardiel_dev` |
-| `pruebas` | Tests automáticos (se **borra** en cada corrida) | `guardiel_dev` |
+| `guardiel` | VPS (base `apps`) | Producción |
+| `desarrollo` | Tu PC (base `guardiel`) | Probar |
+| `pruebas` | Tu PC (base `guardiel`) | Tests automáticos (se **borra** en cada corrida) |
 
-Se usan esquemas propios (no `public`) para que las tablas no queden expuestas en la API pública de Supabase, y
-usuarios separados para que una prueba nunca toque los datos reales.
+1. Instalá PostgreSQL 17 con las opciones que vienen (puerto `5432`) y anotá la clave que elijas para `postgres`.
+2. Creá la base y los dos esquemas (cada comando pide esa clave):
+   ```powershell
+   & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -c "CREATE DATABASE guardiel"
+   ```
+   ```powershell
+   & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -d guardiel -c "CREATE SCHEMA desarrollo; CREATE SCHEMA pruebas"
+   ```
 
-Si es un proyecto nuevo, en Supabase → **SQL Editor** ejecutá (cambiá las dos claves):
-```sql
-CREATE ROLE guardiel_prod LOGIN PASSWORD 'CLAVE_PROD' NOINHERIT;
-CREATE ROLE guardiel_dev LOGIN PASSWORD 'CLAVE_DEV' NOINHERIT;
-GRANT guardiel_prod TO postgres;
-GRANT guardiel_dev TO postgres;
-CREATE SCHEMA guardiel AUTHORIZATION guardiel_prod;
-CREATE SCHEMA desarrollo AUTHORIZATION guardiel_dev;
-CREATE SCHEMA pruebas AUTHORIZATION guardiel_dev;
-GRANT CREATE ON DATABASE postgres TO guardiel_dev;
-REVOKE ALL ON SCHEMA guardiel, desarrollo, pruebas FROM PUBLIC;
-```
-La dirección de conexión sale de **Connect → Session pooler** (no la "Direct": es solo IPv6). El usuario va como
-`guardiel_dev.REF_DEL_PROYECTO`.
+> Nunca pongas la base de la VPS en el `.env` de tu PC.
 
 ---
 
@@ -105,7 +118,7 @@ Copiá `backend/.env.example` como `backend/.env` y completá:
 
 | Variable | Qué poner |
 |---|---|
-| `DATABASE_URL` / `TEST_DATABASE_URL` | Las de Supabase con el usuario `guardiel_dev` y `?schema=desarrollo` / `?schema=pruebas` (ver `.env.example`) |
+| `DATABASE_URL` / `TEST_DATABASE_URL` | La base de tu PC con `?schema=desarrollo` / `?schema=pruebas` (ver `.env.example`): solo cambiá `CLAVE` |
 | `JWT_SECRET` | Un secreto nuevo (ver abajo) |
 | `DEVICE_SECRET_KEY` | Otro secreto nuevo (ver abajo). **No lo cambies después**: si lo cambiás hay que volver a vincular las placas |
 | `MQTT_TCP_PORT` | `1884` (así viene) |
@@ -279,7 +292,7 @@ En el Monitor Serie se ve:
 
 Una vez hecho todo lo anterior, para seguir probando solo hace falta:
 
-1. Terminal en `backend` (la base está en Supabase, no hay nada que prender):
+1. Terminal en `backend` (PostgreSQL arranca solo con Windows):
    ```bash
    npx pnpm@10 dev
    ```
@@ -360,7 +373,7 @@ una contraseña nueva sin saber la anterior.
 
 ## 11. Tests y chequeos
 
-Backend (usa el esquema `pruebas` de Supabase, `TEST_DATABASE_URL`; tarda unos minutos porque va por internet):
+Backend (usa el esquema `pruebas` de la base de tu PC, `TEST_DATABASE_URL`):
 ```bash
 npx pnpm@10 test
 ```
@@ -392,7 +405,7 @@ Firmware: compilar en Arduino IDE (✓) o con `arduino-cli compile --fqbn esp32:
 | `Slug ... does not match` en `eas build` | El slug no coincide con el proyecto de Expo | Igualá `slug` en `app/app.config.ts` con el proyecto (ver `npx eas-cli@latest project:info`) |
 | `adb executable doesn't seem to work` al final del build | EAS quiso abrir un emulador | Ignoralo: el build salió bien. Instalá el APK desde el link |
 | Monitor Serie: `[mqtt] credenciales rechazadas: placa desvinculada` y la app dice "Sin conexión" | Con el firmware anterior a este arreglo, si la placa se conectaba mientras la base no respondía, se desvinculaba sola | Subí el firmware actual y volvé a agregarla: **Dispositivos → Agregar dispositivo** (a la misma casa se permite) |
-| `Tenant or user not found` / `Can't reach database server` | Dirección de Supabase mal copiada | Usá la del **Session pooler** (puerto 5432), con el usuario como `guardiel_dev.REF_DEL_PROYECTO` y `?schema=...` al final |
+| `Can't reach database server` / `Authentication failed` | PostgreSQL apagado o clave mal escrita en `backend/.env` | En Windows, **Servicios** → `postgresql-x64-17` → Iniciar. Revisá la clave de `DATABASE_URL` |
 | `TEST_DATABASE_URL tiene que terminar en ?schema=pruebas` | Protección de los tests | Los tests borran todo: solo corren contra el esquema `pruebas` |
 
 ---
@@ -431,7 +444,7 @@ Cambios nativos (librerías con código nativo, permisos, ícono) necesitan comp
   barrio, dueño, familiares y retardo de entrada, usuarios con clave temporal (a los guardias se les eligen sus barrios),
   dispositivos y estado del sistema.
 - **Cámaras IP** (Testigo/ICSee y cualquiera con RTSP/ONVIF): video en vivo, girar, zoom y posiciones guardadas desde
-  la pestaña Cámaras. Las carga solo el admin; la guardia las ve si el admin lo habilita. Guía: `docs/GUIA_CAMARAS.md`.
+  la pestaña Cámaras. En las Testigo/ICSee también se ven las **grabaciones de la tarjeta SD**, por día y horario. Las carga solo el admin; la guardia las ve si el admin lo habilita. Guía: `docs/GUIA_CAMARAS.md`.
 - **Varios dispositivos por casa** (puerta principal, trasera, ventanas...): cada uno con su nombre, que el dueño elige al agregarlo.
 
 ## Seguridad

@@ -28,7 +28,7 @@ export default defineConfig({
     environment: "node",
     globalSetup: ["./test/global-setup.ts"],
     fileParallelism: false,
-    // La base de tests está en Supabase (por internet): cada test hace muchas consultas
+    // Margen amplio: cada test hace muchas consultas
     testTimeout: 120_000,
     hookTimeout: 60_000,
     env: {

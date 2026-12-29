@@ -36,7 +36,7 @@ function errorAuth(): AuthenticateError {
   return e;
 }
 
-// Falla nuestra (ej. MySQL todavía no arrancó): la placa no debe tomarlo como desvinculación
+// Falla nuestra (ej. la base todavía no arrancó): la placa no debe tomarlo como desvinculación
 function errorServidor(): AuthenticateError {
   const e = new Error("Servidor no disponible") as AuthenticateError;
   e.returnCode = 3; // SERVER_UNAVAILABLE

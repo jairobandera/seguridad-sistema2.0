@@ -39,7 +39,7 @@ export function crearApp() {
   app.get("/health", salud);
   app.get("/api/health", salud);
 
-  // Para el cron-job: escribe y lee de verdad en la base (Aiven Free apaga la base si no ve actividad)
+  // Para el cron-job: escribe y lee de verdad en la base
   app.get("/api/salud", async (_req, res) => {
     const inicio = Date.now();
     try {
