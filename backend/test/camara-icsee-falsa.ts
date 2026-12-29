@@ -42,6 +42,8 @@ export async function crearCamaraFalsa(o: {
   /** Video de un segundo, ya con el formato de la cámara */
   segundo: (momento: string) => Buffer;
   sinTarjeta?: boolean;
+  /** Cuánto adelanta el reloj de la cámara (ms) respecto del real */
+  adelantoMs?: number;
   /** Milisegundos entre segundo y segundo de video */
   ritmoMs?: number;
 }) {
@@ -85,7 +87,8 @@ export async function crearCamaraFalsa(o: {
           const lista = o.archivos.filter((a) => a.hasta > q.BeginTime && a.desde <= q.EndTime).slice(0, 64);
           if (!lista.length) responder(codigo, { Ret: 119, Name: "OPFileQuery" });
           else responder(codigo, { Ret: 100, Name: "OPFileQuery", OPFileQuery: lista.map((a) => ({ FileName: nombreDe(a), BeginTime: a.desde, EndTime: a.hasta, FileLength: "0x00000100" })) });
-        } else if (codigo === 1424) responder(codigo, { Ret: 100, Name: "OPPlayBack" });
+        } else if (codigo === 1452) responder(codigo, { Ret: 100, OPTimeQuery: aTexto(Date.now() + (o.adelantoMs ?? 0)) });
+        else if (codigo === 1424) responder(codigo, { Ret: 100, Name: "OPPlayBack" });
         else if (codigo === 1420) {
           const p = datos!.OPPlayBack as { Parameter: { FileName: string }; StartTime: string; EndTime: string };
           estado.reproducciones.push({ archivo: p.Parameter.FileName, desde: p.StartTime });

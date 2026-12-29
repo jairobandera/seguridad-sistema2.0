@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { View } from "react-native";
-import { Button, Card, Dialog, HelperText, IconButton, List, Portal, Switch, Text } from "react-native-paper";
+import { Button, Card, Dialog, HelperText, IconButton, List, Portal, SegmentedButtons, Switch, Text } from "react-native-paper";
 import { router } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { adminCamaras } from "@/api/endpoints";
@@ -44,7 +44,7 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
     }
   };
 
-  const ajustar = async (d: { direccionPublica?: string | null; guardiaVeCamaras?: boolean; memoriaExterna?: boolean }) => {
+  const ajustar = async (d: { direccionPublica?: string | null; guardiaVeCamaras?: boolean; memoriaExterna?: boolean; memoriaExternaSiempre?: boolean }) => {
     setGuardando(true);
     setError(null);
     try {
@@ -138,6 +138,24 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
               onValueChange={(v) => (v ? void ajustar({ memoriaExterna: true }) : setApagarNube(true))}
             />
           </View>
+          {datos.ajustes.memoriaExterna && datos.ajustes.memoriaExternaSiempre !== undefined ? (
+            <View style={{ gap: 4 }}>
+              <SegmentedButtons
+                density="small"
+                value={datos.ajustes.memoriaExternaSiempre ? "siempre" : "alarma"}
+                onValueChange={(v) => void ajustar({ memoriaExternaSiempre: v === "siempre" })}
+                buttons={[
+                  { value: "alarma", label: "Solo con alarma", disabled: guardando },
+                  { value: "siempre", label: "Siempre", disabled: guardando },
+                ]}
+              />
+              <Text variant="bodySmall">
+                {datos.ajustes.memoriaExternaSiempre
+                  ? "Guarda todo el movimiento, haya o no alarma."
+                  : "Guarda mientras la alarma está armada, desde 5 minutos antes hasta 5 después. Si no la arman, no guarda nada."}
+              </Text>
+            </View>
+          ) : null}
           {datos.camaras
             .filter((c) => c.nube && tieneGrabaciones(c) && (datos.ajustes.memoriaExterna || c.nube.bytes > 0))
             .map((c) => (

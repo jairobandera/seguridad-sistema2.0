@@ -112,6 +112,13 @@ export function juntarTramos(archivos: Archivo[], separacionSeg = 3): { desde: s
   return out;
 }
 
+/** Qué hora marca la cámara (reloj de la casa, sin zona horaria), en ms como `aMs`. */
+export async function horaDeCamara(cliente: PedidorDvrip): Promise<number> {
+  const { OPTimeQuery: hora } = await cliente.pedir(MENSAJES.HORA, "OPTimeQuery");
+  if (typeof hora !== "string" || !REGEX_MOMENTO.test(hora)) throw new ErrorDvrip("La cámara no informó su hora", "respuesta");
+  return aMs(hora);
+}
+
 const hexMb = (v: unknown) => (typeof v === "string" ? parseInt(v, 16) : Number(v)) || 0;
 
 /** Estado de la tarjeta SD. null = la cámara no tiene tarjeta (o no la reconoce). */

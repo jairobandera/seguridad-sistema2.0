@@ -285,14 +285,15 @@ la app manda `{"type":"mse","value":"<códecs>"}` y recibe `{"type":"mse","value
 
 Grabaciones de la tarjeta SD (mismos permisos; solo `ICSEE_DVRIP`, las otras dan 400 `sin_grabaciones`). Las horas son las del
 reloj de la cámara, sin zona horaria. `origen` = `INTERNA` (por defecto) | `EXTERNA` (nube; 403 `sin_memoria_externa` si la casa no la
-tiene, 503 `nube_no_configurada`). Con `EXTERNA`, `memoria` es null y viene `nube:{desde, copiadoHasta, dias}`:
+tiene, 503 `nube_no_configurada`). Con `EXTERNA`, `memoria` es null y viene `nube:{desde, copiadoHasta, dias, soloConAlarma}`:
 `GET /api/camaras/:id/grabaciones?fecha=AAAA-MM-DD` → `{origen, fecha, memoria:{totalMb, libreMb, desde}|null, tramos:[{desde, hasta}]}`,
 `GET /api/camaras/:id/grabaciones/dias?mes=AAAA-MM` → `{mes, dias:["AAAA-MM-DD"]}`,
 `POST /api/camaras/:id/grabaciones/sesion` `{desde, hasta}` (`"AAAA-MM-DD HH:MM:SS"`, mismo día) → `{url:"/api/camaras/grabacion?pase=…", venceEn}`.
 Por ese WebSocket el servidor manda fMP4 (binario) y `{tipo:"formato",mime}` | `{tipo:"hora",m,r}` (el segundo `m` del video es la hora `r`) |
 `{tipo:"fin"}` | `{tipo:"error",mensaje}`; la app manda `{tipo:"pausa"}` | `{tipo:"seguir"}`.
 
-Memoria externa: `Casa.memoriaExterna` la prende el admin (`PUT casa/:casaId/ajustes` `{memoriaExterna}`). El servidor copia lo que graba la
+Memoria externa: `Casa.memoriaExterna` la prende el admin (`PUT casa/:casaId/ajustes` `{memoriaExterna?, memoriaExternaSiempre?}`;
+con `memoriaExternaSiempre: false`, que es lo inicial, guarda solo lo grabado con la alarma armada ± 5 min). El servidor copia lo que graba la
 tarjeta (backend/src/modules/camaras/copia.ts) a Backblaze B2 y guarda 30 días; `POST /api/camaras/admin/nube/probar` → `{ok, mensaje}`.
 `GET /api/camaras/casa/:casaId` suma `memoriaExterna` a cada cámara, y el del admin `nubeDisponible` y, por cámara, `nube:{bytes, copiaHasta, copiaEn, copiaError}`.
 

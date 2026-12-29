@@ -9,7 +9,8 @@ import type { Camara, Rol } from "@prisma/client";
 type Fila = { id: number; casaId: number; camaraId: number; clave: string; version: string | null; desde: string; hasta: string; bytes: number };
 const base = vi.hoisted(() => ({
   camaras: [] as Record<string, unknown>[],
-  casa: { id: 3, activa: true, direccionPublica: "127.0.0.1", guardiaVeCamaras: false, memoriaExterna: true, memoriaExternaBaja: null as Date | null },
+  casa: { id: 3, activa: true, direccionPublica: "127.0.0.1", guardiaVeCamaras: false, memoriaExterna: true, memoriaExternaSiempre: true, alarmaArmada: false, memoriaExternaBaja: null as Date | null },
+  eventos: [] as { tipo: string; fechaHora: Date }[],
   filas: [] as unknown[],
   usuarios: new Map<number, { rol: string }>(),
 }));
@@ -48,6 +49,10 @@ vi.mock("../src/core/prisma", () => {
       },
       casaMiembro: { findUnique: async ({ where }: { where: { casaId_usuarioId: { usuarioId: number } } }) => (where.casaId_usuarioId.usuarioId === 1 ? { rol: "DUENO" } : null) },
       dispositivo: { findFirst: async () => null },
+      evento: {
+        findFirst: async ({ where }: { where: { fechaHora: object } }) => base.eventos.filter((e) => cumple(e, { fechaHora: where.fechaHora })).at(-1) ?? null,
+        findMany: async ({ where }: { where: { fechaHora: object } }) => base.eventos.filter((e) => cumple(e, { fechaHora: where.fechaHora })),
+      },
       grabacionNube: {
         findMany: async ({ where, take }: { where?: Record<string, unknown>; take?: number }) => buscar(where).slice(0, take).map((f) => ({ ...f })),
         findFirst: async ({ where }: { where?: Record<string, unknown> }) => buscar(where)[0] ?? null,
@@ -74,6 +79,7 @@ import { firmar, guardarEnNube, probarNube } from "../src/core/nube";
 import { firmarAcceso } from "../src/core/auth/tokens";
 import { crearApp } from "../src/app";
 import { copiarCamara, detenerCopias, iniciarCopias } from "../src/modules/camaras/copia";
+import { periodosArmada } from "../src/modules/camaras/periodosAlarma";
 import { limpiarNube } from "../src/modules/camaras/grabacionesNube";
 import { cerrarVideoGrabaciones, iniciarVideoGrabaciones } from "../src/modules/camaras/grabaciones.ws";
 import { empezarAMirar } from "../src/modules/camaras/uso";
@@ -115,7 +121,7 @@ describe("memoria externa", () => {
   let camara: Awaited<ReturnType<typeof crearCamaraFalsa>>;
   let archivos: ArchivoFalso[] = [];
   const cam = () => ({ ...base.camaras[0] }) as unknown as Camara;
-  const copiar = (sigue?: () => boolean, bytes?: number) => copiarCamara(cam(), sigue, bytes);
+  const copiar = (sigue?: () => boolean, bytes?: number) => copiarCamara(cam(), sigue, { trozoBytes: bytes });
 
   beforeAll(async () => {
     nube = await crearNubeFalsa({ claveId: "id", clave: "secreta", bucket: "mi-bucket" });
@@ -127,7 +133,8 @@ describe("memoria externa", () => {
     archivos = [arch(0, 10), arch(10, 15), arch(3600, 3605)];
     camara = await crearCamaraFalsa({ archivos, segundo });
     base.camaras = [{ id: ++numero, casaId: 3, nombre: "Frente", marca: "ICSEE_DVRIP", activa: true, orden: 0, tienePtz: true, ipLocal: "127.0.0.1", puertoRtsp: camara.puerto, puertoRtspExterno: null, puertoOnvif: null, puertoOnvifExterno: null, usuario: "u", passwordEnc: null, rutaRtsp: null, calidad: "BAJA", copiaHasta: null, copiaEn: null, copiaError: null }];
-    Object.assign(base.casa, { memoriaExterna: true, memoriaExternaBaja: null });
+    Object.assign(base.casa, { memoriaExterna: true, memoriaExternaSiempre: true, alarmaArmada: false, memoriaExternaBaja: null });
+    base.eventos = [];
     base.filas = [];
     nube.archivos.clear();
     nube.estado.pedidos = [];
@@ -264,6 +271,83 @@ describe("memoria externa", () => {
     }
   });
 
+  describe("solo con la alarma armada", () => {
+    // La cámara va con la hora de Uruguay (3 h atrás del servidor)
+    const URUGUAY = -3 * 3_600_000;
+    const AHORA = () => Date.now();
+    const min = (n: number) => n * 60_000;
+    const evento = (tipo: "ARMADA" | "DESARMADA", haceMin: number) => base.eventos.push({ tipo: `ALARMA_${tipo}`, fechaHora: new Date(AHORA() - min(haceMin)) });
+    /** Grabación de 5 s que empezó hace tantos minutos, con la hora de la cámara */
+    const grabado = (haceMin: number): ArchivoFalso => {
+      const d = Math.floor((AHORA() - min(haceMin) + URUGUAY) / 1000) * 1000;
+      const texto = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+      return { desde: texto(d), hasta: texto(d + 5000) };
+    };
+    const preparar = async (lista: ArchivoFalso[]) => {
+      camara.cerrar();
+      camara = await crearCamaraFalsa({ archivos: lista, segundo, adelantoMs: URUGUAY });
+      base.camaras[0].puertoRtsp = camara.puerto;
+      base.camaras[0].copiaHasta = lista[0].desde;
+    };
+    const copiarConAlarma = async () => {
+      await copiarCamara(cam(), undefined, { siempre: false }); // la primera vuelta solo mira cuál es el último
+      return copiarCamara(cam(), undefined, { siempre: false });
+    };
+    const guardados = () => filas().map((f) => f.desde);
+
+    it("guarda lo de mientras estuvo armada, con 5 minutos antes y después", async () => {
+      const l = [300, 247, 243, 200, 178, 170, 100, 20].map(grabado);
+      await preparar(l);
+      evento("ARMADA", 240);
+      evento("ARMADA", 220); // cambió qué sensores quedan afuera: sigue armada
+      evento("DESARMADA", 180);
+      await copiarConAlarma();
+      expect(guardados()).toEqual([l[2], l[3], l[4]].map((a) => a.desde));
+      // Lo descartado ya está visto: no se vuelve a pedir
+      expect(base.camaras[0].copiaHasta).toBe(l.at(-1)!.hasta);
+    });
+
+    it("lo recién grabado sin alarma espera: si la arman enseguida, se guarda", async () => {
+      const l = [60, 30, 3, 2].map(grabado);
+      await preparar(l);
+      evento("DESARMADA", 500);
+      await copiarConAlarma();
+      expect(guardados()).toEqual([]);
+      expect(base.camaras[0].copiaHasta).toBe(l[1].hasta);
+      evento("ARMADA", 1);
+      await copiarConAlarma();
+      expect(guardados()).toEqual([l[2], l[3]].map((a) => a.desde));
+    });
+
+    it("sabe cómo estaba antes del primer evento", async () => {
+      const [a, b] = [AHORA() - min(100), AHORA()];
+      base.casa.alarmaArmada = true;
+      expect(await periodosArmada(3, a, b)).toEqual([{ desde: a, hasta: b }]);
+      evento("DESARMADA", 50);
+      base.casa.alarmaArmada = false;
+      expect(await periodosArmada(3, a, b)).toEqual([{ desde: a, hasta: base.eventos[0].fechaHora.getTime() }]);
+      base.eventos = [];
+      evento("DESARMADA", 200);
+      expect(await periodosArmada(3, a, b)).toEqual([]);
+      evento("ARMADA", 150);
+      expect(await periodosArmada(3, a, b)).toEqual([{ desde: a, hasta: b }]);
+    });
+
+    it("si se corta a mitad de camino no da por visto lo que faltaba", async () => {
+      const l = [100, 90, 80, 20].map(grabado);
+      await preparar(l);
+      evento("ARMADA", 110);
+      evento("DESARMADA", 70);
+      await copiarCamara(cam(), undefined, { siempre: false }).catch(() => {});
+      base.filas = [];
+      base.camaras[0].copiaHasta = l[0].desde;
+      nube.estado.fallarProximos = 99;
+      await expect(copiarCamara(cam(), undefined, { siempre: false })).rejects.toThrow("503");
+      nube.estado.fallarProximos = 0;
+      expect(base.camaras[0].copiaHasta).toBe(l[0].desde);
+    });
+  });
+
   it("borra lo vencido, lo de cámaras borradas, lo que pasa el tope y las bajas a los 7 días", async () => {
     const poner = async (camaraId: number, desde: string, bytes = 100) => {
       const clave = `c${camaraId}/${desde}`.replace(/[ :]/g, "-");
@@ -347,6 +431,8 @@ describe("memoria externa", () => {
       expect((await ajustar(4, true)).body.memoriaExterna).toBe(true);
       expect(base.casa.memoriaExternaBaja).toBeNull();
       expect(base.camaras[0].copiaHasta).toBeNull();
+      expect((await request(app).put("/api/camaras/admin/casa/3/ajustes").set(con(4)).send({ memoriaExternaSiempre: false })).body.memoriaExternaSiempre).toBe(false);
+      expect((await request(app).get(`/api/camaras/${numero}/grabaciones?fecha=${hoy}&origen=EXTERNA`).set(con(1))).body.nube.soloConAlarma).toBe(true);
       expect((await request(app).post("/api/camaras/admin/nube/probar").set(con(4))).body.ok).toBe(true);
       expect((await request(app).post("/api/camaras/admin/nube/probar").set(con(1))).status).toBe(403);
     });

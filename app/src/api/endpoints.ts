@@ -188,7 +188,7 @@ export interface DatosCamara {
 
 export const adminCamaras = {
   deCasa: (casaId: number) => api<CamarasCasaAdmin>(`/api/camaras/admin/casa/${casaId}`),
-  ajustes: (casaId: number, d: { direccionPublica?: string | null; guardiaVeCamaras?: boolean; memoriaExterna?: boolean }) =>
+  ajustes: (casaId: number, d: { direccionPublica?: string | null; guardiaVeCamaras?: boolean; memoriaExterna?: boolean; memoriaExternaSiempre?: boolean }) =>
     api<CamarasCasaAdmin["ajustes"]>(`/api/camaras/admin/casa/${casaId}/ajustes`, { metodo: "PUT", cuerpo: d }),
   crear: (casaId: number, d: DatosCamara) => api<CamaraAdmin>(`/api/camaras/admin/casa/${casaId}`, { metodo: "POST", cuerpo: d }),
   editar: (id: number, d: Partial<DatosCamara>) => api<CamaraAdmin>(`/api/camaras/admin/${id}`, { metodo: "PUT", cuerpo: d }),

@@ -346,7 +346,7 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
             <Text variant="bodySmall" style={{ textAlign: "center", color: tema.colors.onSurfaceVariant }}>
               {nube.desde ? `Hay grabaciones desde el ${fechaBreve(nube.desde.slice(0, 10))}` : "Todavía no se copió nada"}
               {nube.copiadoHasta ? `, copiadas hasta el ${fechaBreve(nube.copiadoHasta.slice(0, 10))} a las ${nube.copiadoHasta.slice(11, 16)}` : ""}.
-              Se guardan hasta {nube.dias} días.
+              Se guardan hasta {nube.dias} días{nube.soloConAlarma ? ", solo mientras la alarma está armada" : ""}.
             </Text>
           ) : null}
 

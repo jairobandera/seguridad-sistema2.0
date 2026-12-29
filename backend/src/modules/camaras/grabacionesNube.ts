@@ -26,17 +26,18 @@ export async function exigirMemoriaExterna(camara: Camara) {
 
 /** Qué hay guardado un día (hora de la cámara). */
 export async function nubeDelDia(camara: Camara, fecha: string) {
-  const [trozos, primero] = await Promise.all([
+  const [trozos, primero, casa] = await Promise.all([
     prisma.grabacionNube.findMany({
       where: { camaraId: camara.id, desde: { lte: `${fecha} 23:59:59` }, hasta: { gt: `${fecha} 00:00:00` } },
       orderBy: { desde: "asc" },
       select: { clave: true, desde: true, hasta: true },
     }),
     prisma.grabacionNube.findFirst({ where: { camaraId: camara.id }, orderBy: { desde: "asc" }, select: { desde: true } }),
+    prisma.casa.findUnique({ where: { id: camara.casaId }, select: { memoriaExternaSiempre: true } }),
   ]);
   return {
     tramos: juntarTramos(trozos.map((t) => ({ ...t, nombre: t.clave }))),
-    nube: { desde: primero?.desde ?? null, copiadoHasta: camara.copiaHasta, dias: DIAS_GUARDADOS },
+    nube: { desde: primero?.desde ?? null, copiadoHasta: camara.copiaHasta, dias: DIAS_GUARDADOS, soloConAlarma: !casa?.memoriaExternaSiempre },
   };
 }
 

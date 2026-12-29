@@ -274,7 +274,7 @@ export interface GrabacionesDia {
   /** Solo INTERNA. null = la cámara no tiene tarjeta */
   memoria: { totalMb: number; libreMb: number; desde: string | null } | null;
   /** Solo EXTERNA: desde cuándo hay, hasta qué hora se copió y cuántos días se guardan */
-  nube?: { desde: string | null; copiadoHasta: string | null; dias: number };
+  nube?: { desde: string | null; copiadoHasta: string | null; dias: number; soloConAlarma?: boolean };
   tramos: { desde: string; hasta: string }[];
 }
 
@@ -294,7 +294,7 @@ export interface CamaraAdmin extends Camara {
 }
 
 export interface CamarasCasaAdmin {
-  ajustes: { id: number; direccionPublica: string | null; guardiaVeCamaras: boolean; memoriaExterna?: boolean; ipPublicaPlaca: string | null };
+  ajustes: { id: number; direccionPublica: string | null; guardiaVeCamaras: boolean; memoriaExterna?: boolean; memoriaExternaSiempre?: boolean; ipPublicaPlaca: string | null };
   /** Backblaze configurado en el servidor */
   nubeDisponible?: boolean;
   /** go2rtc configurado en el servidor (sin eso no hay video, el giro igual anda) */

@@ -95,29 +95,31 @@ model Usuario {
 }
 
 model Casa {
-  id                 Int       @id @default(autoincrement())
-  codigo             String    @unique
-  nombre             String?
-  calle              String?
-  numero             String?
-  manzana            String?
-  paquete            Paquete   @default(BARRIO)
-  barrioId           Int?
-  barrio             Barrio?   @relation(fields: [barrioId], references: [id], onDelete: SetNull)
-  alarmaArmada       Boolean   @default(false)
-  retardoEntradaSeg  Int       @default(0)
+  id                    Int       @id @default(autoincrement())
+  codigo                String    @unique
+  nombre                String?
+  calle                 String?
+  numero                String?
+  manzana               String?
+  paquete               Paquete   @default(BARRIO)
+  barrioId              Int?
+  barrio                Barrio?   @relation(fields: [barrioId], references: [id], onDelete: SetNull)
+  alarmaArmada          Boolean   @default(false)
+  retardoEntradaSeg     Int       @default(0)
   // Código que el dueño comparte para que se registren sus familiares (ej. F-4HT8WQ)
-  codigoFamilia      String?   @unique
-  activa             Boolean   @default(true)
+  codigoFamilia         String?   @unique
+  activa                Boolean   @default(true)
   // Cámaras: dirección pública a mano (DDNS o IP fija). Vacía = la IP pública desde la que se conecta la placa
-  direccionPublica   String?
+  direccionPublica      String?
   // La guardia ve las cámaras solo si el admin lo habilita
-  guardiaVeCamaras   Boolean   @default(false)
+  guardiaVeCamaras      Boolean   @default(false)
   // Memoria externa (nube): copia las grabaciones de las cámaras. Es un extra del plan, lo prende el admin
-  memoriaExterna     Boolean   @default(false)
+  memoriaExterna        Boolean   @default(false)
+  // false = guarda solo lo grabado con la alarma armada (con unos minutos antes y después); true = todo
+  memoriaExternaSiempre Boolean   @default(false)
   // Cuándo se apagó: a los 7 días se borra lo guardado
-  memoriaExternaBaja DateTime?
-  creadoEn           DateTime  @default(now())
+  memoriaExternaBaja    DateTime?
+  creadoEn              DateTime  @default(now())
 
   miembros     CasaMiembro[]
   dispositivos Dispositivo[]

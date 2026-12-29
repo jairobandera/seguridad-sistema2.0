@@ -223,7 +223,7 @@ function datosParaBase(d: Partial<DatosCamara>) {
   };
 }
 
-const ajustesCasa = { id: true, direccionPublica: true, guardiaVeCamaras: true, memoriaExterna: true } as const;
+const ajustesCasa = { id: true, direccionPublica: true, guardiaVeCamaras: true, memoriaExterna: true, memoriaExternaSiempre: true } as const;
 
 adminCamaras.get("/casa/:casaId", async (req, res) => {
   const casaId = leerId(req.params.casaId);
@@ -256,6 +256,8 @@ adminCamaras.put("/casa/:casaId/ajustes", async (req, res) => {
       direccionPublica: host.nullable().or(z.literal("").transform(() => null)).optional(),
       guardiaVeCamaras: z.boolean().optional(),
       memoriaExterna: z.boolean().optional(),
+      // false = solo lo grabado con la alarma armada
+      memoriaExternaSiempre: z.boolean().optional(),
     })
     .parse(req.body);
   const actual = await prisma.casa.findUnique({ where: { id: casaId } });

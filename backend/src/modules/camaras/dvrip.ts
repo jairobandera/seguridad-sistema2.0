@@ -25,7 +25,7 @@ export class ErrorDvrip extends Error {
   }
 }
 
-export const MENSAJES = { LOGIN: 1000, KEEPALIVE: 1006, SYSINFO: 1020, PTZ: 1400, REPRODUCIR: 1420, RECLAMAR: 1424, ARCHIVOS: 1440 } as const;
+export const MENSAJES = { LOGIN: 1000, KEEPALIVE: 1006, SYSINFO: 1020, PTZ: 1400, REPRODUCIR: 1420, RECLAMAR: 1424, ARCHIVOS: 1440, HORA: 1452 } as const;
 
 // Video de una grabación: 1422 al reproducir, 1426 al descargar
 export const CODIGOS_VIDEO_GRABADO = [1422, 1426];
