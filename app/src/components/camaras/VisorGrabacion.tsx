@@ -118,7 +118,7 @@ export function VisorGrabacion({ camaraId, origen, desde, hasta, pausado, veloci
     else if (m.tipo === "formato") fallar("Este celular no puede reproducir el formato de video de la cámara.");
     else if (m.tipo === "error") fallar(m.mensaje ?? "No se pudo reproducir la grabación.");
     else if (m.tipo === "corte") {
-      if (reintentos.current >= MAX_REINTENTOS) return fallar("Se cortó la conexión con la cámara.");
+      if (reintentos.current >= MAX_REINTENTOS) return fallar(origen === "EXTERNA" ? "Se cortó la conexión." : "Se cortó la conexión con la cámara.");
       reintentos.current += 1;
       seguirDesde(m.r ?? ultimaHora.current);
     }
@@ -168,7 +168,7 @@ export function VisorGrabacion({ camaraId, origen, desde, hasta, pausado, veloci
           ) : (
             <>
               <ActivityIndicator color="#FFFFFF" />
-              <Text style={estilos.texto}>Buscando la grabación en la cámara…</Text>
+              <Text style={estilos.texto}>{origen === "EXTERNA" ? "Buscando la grabación…" : "Buscando la grabación en la cámara…"}</Text>
             </>
           )}
         </View>

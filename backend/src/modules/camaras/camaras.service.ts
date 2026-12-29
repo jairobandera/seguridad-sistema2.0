@@ -9,6 +9,7 @@ import { ClienteOnvif, ErrorOnvif } from "./onvif";
 import { ClienteDvrip, ErrorDvrip } from "./dvrip";
 import { armarUrlRtsp, Calidad, esDvrip, marcaDe } from "./marcas";
 import { fotoStream, go2rtcConfigurado, nombreStream, probarRtsp, registrarStream, borrarStream } from "./go2rtc";
+import { abrirDeNube } from "./grabacionesNube";
 import { Archivo, archivosDelDia, diasDelMes, juntarTramos, memoriaDe, ReproductorGrabacion, SalidaVideo } from "./grabaciones";
 
 /** Lo mínimo para conectarse a una cámara (sirve también para probar una que todavía no se guardó). */
@@ -276,7 +277,7 @@ export function usarPase(pase: string): { camaraId: number; usuarioId: number } 
 const ARCHIVOS_VIGENCIA_MS = 60_000;
 const archivosPorDia = new Map<string, { archivos: Archivo[]; en: number }>();
 
-async function conexionGrabaciones(camara: Camara) {
+export async function conexionGrabaciones(camara: Camara) {
   if (!esDvrip(camara.marca)) {
     throw new HttpError(400, "sin_grabaciones", "Esta cámara no permite ver las grabaciones de su tarjeta desde la app");
   }
@@ -319,14 +320,26 @@ export async function diasConGrabaciones(camara: Camara, mes: string): Promise<s
   return dias;
 }
 
+export type OrigenGrabacion = "INTERNA" | "EXTERNA";
+
 export interface PedidoGrabacion {
   camara: Camara;
+  origen: OrigenGrabacion;
   desde: string;
   hasta: string;
 }
 
+/** Lo que reproduce una grabación, venga de la tarjeta o de la nube. */
+export interface Reproductor {
+  /** Termina cuando se pasó todo (o al llamar a cerrar) */
+  reproducir(): Promise<void>;
+  pausar(pausa: boolean): void;
+  cerrar(): void;
+}
+
 /** Prepara la reproducción (el video sale por `alSalir`). */
-export async function abrirGrabacion(p: PedidoGrabacion, alSalir: (s: SalidaVideo) => void): Promise<ReproductorGrabacion> {
+export async function abrirGrabacion(p: PedidoGrabacion, alSalir: (s: SalidaVideo) => void): Promise<Reproductor> {
+  if (p.origen === "EXTERNA") return abrirDeNube(p.camara.id, p.desde, p.hasta, alSalir);
   const { c, d } = await conexionGrabaciones(p.camara);
   const archivos = await archivosGrabados(p.camara, p.desde.slice(0, 10));
   return new ReproductorGrabacion({

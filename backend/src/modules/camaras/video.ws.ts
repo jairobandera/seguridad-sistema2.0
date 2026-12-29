@@ -5,6 +5,7 @@ import { RawData, WebSocket, WebSocketServer } from "ws";
 import { logger } from "../../core/logger";
 import { go2rtcConfigurado, nombreStream, urlWsGo2rtc } from "./go2rtc";
 import { usarPase } from "./camaras.service";
+import { empezarAMirar } from "./uso";
 
 /**
  * Video en vivo: la app abre un WebSocket en /api/camaras/video?pase=... (pase de POST /api/camaras/:id/sesion)
@@ -42,11 +43,13 @@ function empalmar(cliente: WebSocket, camaraId: number, usuarioId: number) {
   activosPorUsuario.set(usuarioId, (activosPorUsuario.get(usuarioId) ?? 0) + 1);
   const destino = new WebSocket(urlWsGo2rtc(nombreStream(camaraId)));
   const enEspera: { datos: RawData; binario: boolean }[] = [];
+  const dejarDeMirar = empezarAMirar(camaraId);
   let cerrado = false;
 
   const cerrar = (motivo: string) => {
     if (cerrado) return;
     cerrado = true;
+    dejarDeMirar();
     const n = (activosPorUsuario.get(usuarioId) ?? 1) - 1;
     if (n > 0) activosPorUsuario.set(usuarioId, n);
     else activosPorUsuario.delete(usuarioId);

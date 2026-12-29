@@ -151,6 +151,21 @@ reproducen H.265 en vivo. Si no aparece la opción, se deja como está.
 4. La cámara graba **cuando hay movimiento** y, al llenarse la tarjeta, borra lo más viejo. Cuántos días entran depende
    del movimiento: un mes son unas 5 horas de movimiento por día con 64 GB, o unas 10 horas con 128 GB (estimado).
 
+### 4.5 Memoria externa (nube, extra del plan)
+
+El servidor copia a Backblaze lo que la cámara graba en su tarjeta y lo guarda **hasta 30 días** (con un tope de 160 GB por
+cámara). Si roban o rompen la cámara, lo ya copiado no se pierde.
+
+**Una sola vez, en el servidor:** cargar `B2_ENDPOINT`, `B2_BUCKET`, `B2_KEY_ID` y `B2_APP_KEY` (ver `backend/.env.example`).
+El bucket tiene que ser **Private** y la clave, solo de ese bucket con **Read and Write**.
+
+**En cada casa que la contrate:** panel admin → la casa → tarjeta **Cámaras** → prendé **Memoria externa**. Ahí mismo se ve
+cuánto ocupa cada cámara, hasta qué hora se copió y si hubo algún error. **Probar Backblaze** revisa la clave y el bucket.
+
+- Copia de a una cámara por casa y **espera si alguien está mirando**, porque usa el internet de subida de la casa.
+- Lo último grabado puede tardar unos minutos en aparecer.
+- Al apagarla, lo guardado se borra a los **7 días**.
+
 ---
 
 ## 5. En cada casa: abrir los puertos del router

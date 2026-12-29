@@ -260,17 +260,21 @@ export interface Camara {
   tienePtz: boolean;
   orden: number;
   activa: boolean;
+  /** La casa tiene la memoria externa (nube). Solo viene en la lista de la casa */
+  memoriaExterna?: boolean;
 }
 
-/** Dónde están las grabaciones: INTERNA = tarjeta SD de la cámara; EXTERNA = nube (todavía no disponible). */
+/** Dónde están las grabaciones: INTERNA = tarjeta SD de la cámara; EXTERNA = nube (extra del plan). */
 export type OrigenGrabacion = "INTERNA" | "EXTERNA";
 
 /** Lo grabado un día. Las horas son las de la cámara ("AAAA-MM-DD HH:MM:SS"). */
 export interface GrabacionesDia {
   origen: OrigenGrabacion;
   fecha: string;
-  /** null = la cámara no tiene tarjeta */
+  /** Solo INTERNA. null = la cámara no tiene tarjeta */
   memoria: { totalMb: number; libreMb: number; desde: string | null } | null;
+  /** Solo EXTERNA: desde cuándo hay, hasta qué hora se copió y cuántos días se guardan */
+  nube?: { desde: string | null; copiadoHasta: string | null; dias: number };
   tramos: { desde: string; hasta: string }[];
 }
 
@@ -285,10 +289,14 @@ export interface CamaraAdmin extends Camara {
   tienePassword: boolean;
   rutaRtsp: string | null;
   calidad: CalidadCamara;
+  /** Copia a la memoria externa */
+  nube?: { bytes: number; copiaHasta: string | null; copiaEn: string | null; copiaError: string | null };
 }
 
 export interface CamarasCasaAdmin {
-  ajustes: { id: number; direccionPublica: string | null; guardiaVeCamaras: boolean; ipPublicaPlaca: string | null };
+  ajustes: { id: number; direccionPublica: string | null; guardiaVeCamaras: boolean; memoriaExterna?: boolean; ipPublicaPlaca: string | null };
+  /** Backblaze configurado en el servidor */
+  nubeDisponible?: boolean;
   /** go2rtc configurado en el servidor (sin eso no hay video, el giro igual anda) */
   videoDisponible: boolean;
   camaras: CamaraAdmin[];

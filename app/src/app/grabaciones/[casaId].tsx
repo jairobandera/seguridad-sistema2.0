@@ -16,9 +16,9 @@ import { tieneGrabaciones } from "@/components/camaras/ListaCamaras";
 import { VisorGrabacion, type ControlGrabacion } from "@/components/camaras/VisorGrabacion";
 import { aMs, aTexto, fechaBreve, fechaLarga, horaDe, hoyTexto, proximoVideo, sumarDias } from "@/utils/grabaciones";
 
-const ORIGENES: OpcionSelector<OrigenGrabacion>[] = [
+const origenes = (tieneExterna: boolean): OpcionSelector<OrigenGrabacion>[] => [
   { valor: "INTERNA", texto: "Memoria interna" },
-  { valor: "EXTERNA", texto: "Memoria externa", deshabilitada: true, nota: "Próximamente" },
+  { valor: "EXTERNA", texto: "Memoria externa", ...(tieneExterna ? {} : { deshabilitada: true, nota: "No incluida en tu plan" }) },
 ];
 
 const VELOCIDADES = [0.5, 1, 1.5, 2];
@@ -34,7 +34,7 @@ interface Filtro {
   hasta: number;
 }
 
-/** Grabaciones de las cámaras de una casa (tarjeta SD de cada cámara). */
+/** Grabaciones de las cámaras de una casa: tarjeta SD de cada cámara o memoria externa (nube). */
 export default function Grabaciones() {
   const { casaId, camaraId } = useLocalSearchParams<{ casaId: string; camaraId?: string }>();
   const usuario = useSesion((s) => s.usuario);
@@ -100,7 +100,7 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
   const leyendaDias = qDias.isFetching
     ? { texto: "Buscando qué días tienen grabaciones…" }
     : qDias.error
-      ? { texto: "No se pudo consultar a la cámara qué días tienen grabaciones" }
+      ? { texto: "No se pudo consultar qué días tienen grabaciones" }
       : qDias.data?.dias.length
         ? { texto: "Días con grabaciones", punto: true }
         : { texto: "No hay grabaciones en este mes" };
@@ -166,6 +166,9 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
   const horario = `${horaDe(inicio, false)} a ${filtro.hasta === 24 ? "24:00" : horaDe(fin, false)}`;
   const nombre = lista.find((c) => c.id === filtro.camaraId)?.nombre ?? "Cámara";
   const memoria = q.data?.memoria;
+  const nube = q.data?.nube;
+  const externa = filtro.origen === "EXTERNA";
+  const opcionesOrigen = origenes(lista.some((c) => c.memoriaExterna));
   const hoy = hoyTexto();
   const estiloVideo = completa
     ? { position: "absolute" as const, width: H, height: W, top: (H - W) / 2, left: (W - H) / 2, transform: [{ rotate: "90deg" }], zIndex: 10 }
@@ -201,7 +204,7 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 16 + insets.bottom }}>
           <Card mode="outlined">
             <Card.Content style={{ gap: 12 }}>
-              <Selector etiqueta="Guardado en" valor={form.origen} opciones={ORIGENES} alCambiar={(origen) => cambiar({ origen })} />
+              <Selector etiqueta="Guardado en" valor={form.origen} opciones={opcionesOrigen} alCambiar={(origen) => cambiar({ origen })} />
               <Selector
                 etiqueta="Cámara"
                 valor={form.camaraId}
@@ -241,7 +244,7 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
           <View style={estilos.resumen}>
             <Icon source="tune-variant" size={20} color={tema.colors.primary} />
             <Text variant="bodyMedium" style={{ flex: 1 }} numberOfLines={2}>
-              {[ORIGENES.find((o) => o.valor === filtro.origen)?.texto, nombre, fechaLarga(filtro.fecha), horario].join(" · ")}
+              {[opcionesOrigen.find((o) => o.valor === filtro.origen)?.texto, nombre, fechaLarga(filtro.fecha), horario].join(" · ")}
             </Text>
             <Text variant="labelLarge" style={{ color: tema.colors.primary }}>
               Cambiar
@@ -313,12 +316,12 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
       {!eligiendo && !completa ? (
         <ScrollView contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 16 + insets.bottom }}>
           {q.isFetching && !q.data ? (
-            <Text style={estilos.mensaje}>Buscando grabaciones en la cámara…</Text>
+            <Text style={estilos.mensaje}>{externa ? "Buscando grabaciones…" : "Buscando grabaciones en la cámara…"}</Text>
           ) : q.error ? (
             <View style={{ height: 180 }}>
               <ErrorReintentar error={q.error} alReintentar={() => void q.refetch()} />
             </View>
-          ) : memoria === null ? (
+          ) : memoria === null && !externa ? (
             <Text style={estilos.mensaje}>Esta cámara no tiene tarjeta de memoria o no la reconoce. Revisá que esté bien puesta.</Text>
           ) : tramos.length ? (
             <>
@@ -333,9 +336,19 @@ function Visor({ lista, inicial }: { lista: Camara[]; inicial: Camara }) {
             </>
           ) : (
             <Text style={estilos.mensaje}>
-              {nombre} no grabó nada: {fechaLarga(filtro.fecha).toLowerCase()}, de {horario}.
+              {externa
+                ? `No hay nada guardado de ${nombre}: ${fechaLarga(filtro.fecha).toLowerCase()}, de ${horario}.`
+                : `${nombre} no grabó nada: ${fechaLarga(filtro.fecha).toLowerCase()}, de ${horario}.`}
             </Text>
           )}
+
+          {nube ? (
+            <Text variant="bodySmall" style={{ textAlign: "center", color: tema.colors.onSurfaceVariant }}>
+              {nube.desde ? `Hay grabaciones desde el ${fechaBreve(nube.desde.slice(0, 10))}` : "Todavía no se copió nada"}
+              {nube.copiadoHasta ? `, copiadas hasta el ${fechaBreve(nube.copiadoHasta.slice(0, 10))} a las ${nube.copiadoHasta.slice(11, 16)}` : ""}.
+              Se guardan hasta {nube.dias} días.
+            </Text>
+          ) : null}
 
           {memoria ? (
             <Text variant="bodySmall" style={{ textAlign: "center", color: tema.colors.onSurfaceVariant }}>

@@ -51,6 +51,12 @@ const esquema = z.object({
   // Ej. http://go2rtc:1984 en la VPS o http://127.0.0.1:1984 en tu PC. Vacío = sin video (el giro igual anda).
   GO2RTC_URL: z.preprocess((v) => (v === "" ? undefined : v), z.string().url().optional()),
 
+  // Memoria externa de las grabaciones (Backblaze B2). Sin las cuatro, la opción no está disponible.
+  B2_ENDPOINT: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
+  B2_BUCKET: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
+  B2_KEY_ID: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
+  B2_APP_KEY: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
+
   SEED_ADMIN_EMAIL: z.string().email().optional(),
   SEED_ADMIN_PASSWORD: z.string().min(8).optional(),
 });

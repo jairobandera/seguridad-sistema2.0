@@ -79,11 +79,13 @@ export async function diasDelMes(cliente: PedidorDvrip, mes: string): Promise<st
 }
 
 /** Archivos grabados que tocan ese día, ordenados. */
-export async function archivosDelDia(cliente: PedidorDvrip, fecha: string): Promise<Archivo[]> {
+export const archivosDelDia = (cliente: PedidorDvrip, fecha: string) => archivosEntre(cliente, `${fecha} 00:00:00`, `${fecha} 23:59:59`);
+
+/** Archivos grabados que tocan ese rango, ordenados (los primeros `paginas` × 64). */
+export async function archivosEntre(cliente: PedidorDvrip, inicio: string, fin: string, paginas = MAX_PAGINAS): Promise<Archivo[]> {
   const vistos = new Map<string, Archivo>();
-  const fin = `${fecha} 23:59:59`;
-  let desde = `${fecha} 00:00:00`;
-  for (let i = 0; i < MAX_PAGINAS; i++) {
+  let desde = inicio;
+  for (let i = 0; i < paginas; i++) {
     const lista = await pedirArchivos(cliente, desde, fin);
     const antes = vistos.size;
     for (const a of lista) {
@@ -94,7 +96,7 @@ export async function archivosDelDia(cliente: PedidorDvrip, fecha: string): Prom
     desde = lista[lista.length - 1].BeginTime ?? fin;
   }
   return [...vistos.values()]
-    .filter((a) => a.hasta > `${fecha} 00:00:00` && a.desde <= fin && a.hasta > a.desde)
+    .filter((a) => a.hasta > inicio && a.desde <= fin && a.hasta > a.desde)
     .sort((a, b) => a.desde.localeCompare(b.desde));
 }
 
@@ -134,8 +136,9 @@ export async function memoriaDe(cliente: PedidorDvrip): Promise<Memoria | null> 
 // Video de la cámara → cuadros
 // ---------------------------------------------------------------------------
 export type Cuadro =
-  | { tipo: "completo"; datos: Buffer; fps: number; ancho: number; alto: number; momento: string; h264: boolean }
-  | { tipo: "parcial"; datos: Buffer };
+  | { tipo: "completo"; datos: Buffer; crudo: Buffer; fps: number; ancho: number; alto: number; momento: string; h264: boolean }
+  /** `crudo` = el cuadro con su cabecera, tal cual lo mandó la cámara (así se guarda en la memoria externa) */
+  | { tipo: "parcial"; datos: Buffer; crudo: Buffer };
 
 const MAX_CUADRO = 8 * 1024 * 1024;
 
@@ -166,19 +169,21 @@ export class SeparadorCuadros {
       }
       if (b.length - i < cabecera + largo) break;
       const cuerpo = b.subarray(i + cabecera, i + cabecera + largo);
+      const crudo = b.subarray(i, i + cabecera + largo);
       if (codigo === 0x1fc) {
         const t = b.readUInt32LE(i + 8);
         const d2 = (n: number) => String(n).padStart(2, "0");
         out.push({
           tipo: "completo",
           datos: cuerpo,
+          crudo,
           h264: b[i + 4] === 2,
           fps: b[i + 5] >= 1 && b[i + 5] <= 60 ? b[i + 5] : 10,
           ancho: b[i + 6] * 8,
           alto: b[i + 7] * 8,
           momento: `${2000 + (t >>> 26)}-${d2((t >>> 22) & 15)}-${d2((t >>> 17) & 31)} ${d2((t >>> 12) & 31)}:${d2((t >>> 6) & 63)}:${d2(t & 63)}`,
         });
-      } else if (codigo === 0x1fd) out.push({ tipo: "parcial", datos: cuerpo });
+      } else if (codigo === 0x1fd) out.push({ tipo: "parcial", datos: cuerpo, crudo });
       i += cabecera + largo;
     }
     this.buffer = b.subarray(i);
@@ -270,7 +275,14 @@ export class ReproductorGrabacion {
       archivos: Archivo[];
       desde: string;
       hasta: string;
-      alSalir: (s: SalidaVideo) => void;
+      /** Video listo para el celular */
+      alSalir?: (s: SalidaVideo) => void;
+      /** Para copiar: los cuadros sin convertir */
+      alCuadro?: (c: Cuadro, a: Archivo) => void;
+      /** Se terminó de leer un archivo completo */
+      alTerminarArchivo?: (a: Archivo) => Promise<void>;
+      /** Al copiar no se puede perder nada: si la cámara deja de mandar a mitad de camino, es un error */
+      estricto?: boolean;
     },
   ) {}
 
@@ -283,6 +295,9 @@ export class ReproductorGrabacion {
       if (this.terminado) return;
       const huboVideo = await this.reproducirArchivo(a, conversor);
       vacios = huboVideo ? 0 : vacios + 1;
+      if (this.terminado) return;
+      if (this.o.estricto && !huboVideo) throw new ErrorDvrip("La cámara no entrega la grabación", "respuesta");
+      await this.o.alTerminarArchivo?.(a);
       if (vacios >= 3) throw new ErrorDvrip("La cámara no entrega la grabación. Probá de nuevo en un rato.", "respuesta");
     }
   }
@@ -300,7 +315,7 @@ export class ReproductorGrabacion {
     // Si falla antes de llegar al "await fin", el error ya sale por el otro lado
     fin.catch(() => {});
     const emitir = (lista: SalidaVideo[]) => {
-      for (const s of lista) if (!this.terminado) this.o.alSalir(s);
+      for (const s of lista) if (!this.terminado) this.o.alSalir?.(s);
     };
 
     // Una conexión por archivo: la cámara no acepta abrir otro archivo en la misma sesión
@@ -313,7 +328,9 @@ export class ReproductorGrabacion {
         try {
           for (const c of separador.agregar(datos)) {
             if (c.tipo === "completo" && c.momento > this.o.hasta) return resolver();
-            emitir(conversor.agregar(c));
+            if (this.terminado) return;
+            if (this.o.alCuadro) this.o.alCuadro(c, a);
+            else emitir(conversor.agregar(c));
             huboVideo = true;
           }
         } catch (err) {
@@ -326,7 +343,10 @@ export class ReproductorGrabacion {
     const vigia = setInterval(() => {
       if (this.terminado) resolver();
       else if (this.enPausa) ultimoDato = Date.now();
-      else if (Date.now() - ultimoDato > SIN_DATOS_MS) resolver();
+      else if (Date.now() - ultimoDato > SIN_DATOS_MS) {
+        if (this.o.estricto) rechazar(new ErrorDvrip("La cámara dejó de mandar la grabación", "respuesta"));
+        else resolver();
+      }
     }, 500);
 
     try {

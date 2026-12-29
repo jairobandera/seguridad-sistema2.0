@@ -8,7 +8,10 @@ import { mensajeDeError } from "@/api/cliente";
 import { Campo } from "@/components/Campo";
 import type { CamaraAdmin } from "@/api/tipos";
 import { colores } from "@/tema";
-import { abrirCamara } from "./ListaCamaras";
+import { fechaBreve } from "@/utils/grabaciones";
+import { abrirCamara, tieneGrabaciones } from "./ListaCamaras";
+
+const gigas = (bytes: number) => (bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1).replace(".", ",")} GB`);
 
 /** Tarjeta "Cámaras" dentro de una casa en el panel admin: lista, agregar, permiso de la guardia y dirección. */
 export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tieneGuardia: boolean }) {
@@ -20,6 +23,9 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
   const [aBorrar, setABorrar] = useState<CamaraAdmin | null>(null);
   const [borrando, setBorrando] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [apagarNube, setApagarNube] = useState(false);
+  const [probando, setProbando] = useState(false);
+  const [prueba, setPrueba] = useState<{ ok: boolean; mensaje: string } | null>(null);
 
   const borrar = async () => {
     if (!aBorrar) return;
@@ -38,17 +44,30 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
     }
   };
 
-  const ajustar = async (d: { direccionPublica?: string | null; guardiaVeCamaras?: boolean }) => {
+  const ajustar = async (d: { direccionPublica?: string | null; guardiaVeCamaras?: boolean; memoriaExterna?: boolean }) => {
     setGuardando(true);
     setError(null);
     try {
       await adminCamaras.ajustes(casaId, d);
       await qc.invalidateQueries({ queryKey: ["admin", "camaras", casaId] });
+      qc.invalidateQueries({ queryKey: ["camaras"] });
       setDireccion(null);
     } catch (e) {
       setError(mensajeDeError(e));
     } finally {
       setGuardando(false);
+    }
+  };
+
+  const probarNube = async () => {
+    setProbando(true);
+    setPrueba(null);
+    try {
+      setPrueba(await adminCamaras.probarNube());
+    } catch (e) {
+      setPrueba({ ok: false, mensaje: mensajeDeError(e) });
+    } finally {
+      setProbando(false);
     }
   };
 
@@ -102,6 +121,48 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
               onValueChange={(v) => void ajustar({ guardiaVeCamaras: v })}
             />
           </View>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <View style={{ flex: 1 }}>
+              <Text variant="bodyLarge">Memoria externa (30 días en la nube)</Text>
+              <Text variant="bodySmall">
+                {!datos.nubeDisponible
+                  ? "Faltan las variables de Backblaze en el servidor"
+                  : datos.ajustes.memoriaExterna
+                    ? "Prendida: se copia lo que graban las cámaras Testigo / ICSee"
+                    : "Apagada: solo la tarjeta de cada cámara"}
+              </Text>
+            </View>
+            <Switch
+              value={!!datos.ajustes.memoriaExterna}
+              disabled={guardando || (!datos.nubeDisponible && !datos.ajustes.memoriaExterna)}
+              onValueChange={(v) => (v ? void ajustar({ memoriaExterna: true }) : setApagarNube(true))}
+            />
+          </View>
+          {datos.camaras
+            .filter((c) => c.nube && tieneGrabaciones(c) && (datos.ajustes.memoriaExterna || c.nube.bytes > 0))
+            .map((c) => (
+              <View key={c.id}>
+                <Text variant="bodySmall">
+                  {c.nombre}: {gigas(c.nube!.bytes)}
+                  {c.nube!.copiaHasta ? ` · copiado hasta ${fechaBreve(c.nube!.copiaHasta.slice(0, 10))} ${c.nube!.copiaHasta.slice(11, 16)}` : " · todavía no se copió nada"}
+                </Text>
+                {datos.ajustes.memoriaExterna && c.nube!.copiaError ? (
+                  <Text variant="bodySmall" style={{ color: colores.peligro }}>
+                    {c.nube!.copiaError}
+                  </Text>
+                ) : null}
+              </View>
+            ))}
+          {datos.nubeDisponible ? (
+            <Button mode="text" compact icon="cloud-check-outline" loading={probando} disabled={probando} onPress={() => void probarNube()} style={{ alignSelf: "flex-start" }}>
+              Probar Backblaze
+            </Button>
+          ) : null}
+          {prueba ? (
+            <HelperText type={prueba.ok ? "info" : "error"} style={{ paddingHorizontal: 0, ...(prueba.ok ? { color: colores.ok } : {}) }}>
+              {prueba.mensaje}
+            </HelperText>
+          ) : null}
           <Campo
             label="Dirección pública (opcional: DDNS o IP fija)"
             mode="outlined"
@@ -147,6 +208,7 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
             <Text>
               {aBorrar?.ipLocal} · puerto {aBorrar?.puertoRtspExterno ?? aBorrar?.puertoRtsp}. La familia deja de verla. La cámara no se toca: se
               puede volver a agregar.
+              {aBorrar?.nube?.bytes ? ` También se borran sus grabaciones de la memoria externa (${gigas(aBorrar.nube.bytes)}): eso no se puede deshacer.` : ""}
             </Text>
           </Dialog.Content>
           <Dialog.Actions>
@@ -155,6 +217,27 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
             </Button>
             <Button textColor={colores.peligro} onPress={() => void borrar()} loading={borrando} disabled={borrando}>
               Borrar
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+        <Dialog visible={apagarNube} onDismiss={() => setApagarNube(false)}>
+          <Dialog.Title>¿Apagar la memoria externa?</Dialog.Title>
+          <Dialog.Content>
+            <Text>
+              La casa deja de ver sus grabaciones de la nube y no se copia nada nuevo. Lo guardado se borra a los 7 días: si la volvés a prender
+              antes, no se pierde.
+            </Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setApagarNube(false)}>Cancelar</Button>
+            <Button
+              textColor={colores.peligro}
+              onPress={() => {
+                setApagarNube(false);
+                void ajustar({ memoriaExterna: false });
+              }}
+            >
+              Apagar
             </Button>
           </Dialog.Actions>
         </Dialog>

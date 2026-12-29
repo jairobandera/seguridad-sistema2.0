@@ -188,11 +188,13 @@ export interface DatosCamara {
 
 export const adminCamaras = {
   deCasa: (casaId: number) => api<CamarasCasaAdmin>(`/api/camaras/admin/casa/${casaId}`),
-  ajustes: (casaId: number, d: { direccionPublica?: string | null; guardiaVeCamaras?: boolean }) =>
+  ajustes: (casaId: number, d: { direccionPublica?: string | null; guardiaVeCamaras?: boolean; memoriaExterna?: boolean }) =>
     api<CamarasCasaAdmin["ajustes"]>(`/api/camaras/admin/casa/${casaId}/ajustes`, { metodo: "PUT", cuerpo: d }),
   crear: (casaId: number, d: DatosCamara) => api<CamaraAdmin>(`/api/camaras/admin/casa/${casaId}`, { metodo: "POST", cuerpo: d }),
   editar: (id: number, d: Partial<DatosCamara>) => api<CamaraAdmin>(`/api/camaras/admin/${id}`, { metodo: "PUT", cuerpo: d }),
   borrar: (id: number) => api<void>(`/api/camaras/admin/${id}`, { metodo: "DELETE" }),
+  /** Guarda, lee y borra un archivo chico en Backblaze */
+  probarNube: () => api<{ ok: boolean; mensaje: string }>("/api/camaras/admin/nube/probar", { metodo: "POST" }),
   probar: (d: DatosCamara & { casaId: number; camaraId?: number }) =>
     api<ResultadoPruebaCamara>("/api/camaras/admin/probar", { metodo: "POST", cuerpo: d }),
 };

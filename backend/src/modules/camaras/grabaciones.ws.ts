@@ -3,8 +3,8 @@ import net from "net";
 import { Duplex } from "stream";
 import { WebSocket, WebSocketServer } from "ws";
 import { logger } from "../../core/logger";
-import { abrirGrabacion, errorHttpOnvif, PedidoGrabacion, usarPaseGrabacion } from "./camaras.service";
-import { ReproductorGrabacion } from "./grabaciones";
+import { abrirGrabacion, errorHttpOnvif, PedidoGrabacion, Reproductor, usarPaseGrabacion } from "./camaras.service";
+import { empezarAMirar } from "./uso";
 import { rechazar } from "./video.ws";
 
 /**
@@ -54,7 +54,10 @@ async function transmitir(ws: WebSocket, pedido: PedidoGrabacion & { usuarioId: 
   sumar(porCamara, camaraId, 1);
   sumar(porUsuario, pedido.usuarioId, 1);
 
-  let reproductor: ReproductorGrabacion | null = null;
+  // La memoria externa no usa el internet de la casa
+  const dejarDeMirar = pedido.origen === "INTERNA" ? empezarAMirar(camaraId) : () => {};
+
+  let reproductor: Reproductor | null = null;
   let cerrado = false;
   let pausaApp = false;
   let pausaRed = false;
@@ -71,6 +74,7 @@ async function transmitir(ws: WebSocket, pedido: PedidoGrabacion & { usuarioId: 
   const terminar = () => {
     if (cerrado) return;
     cerrado = true;
+    dejarDeMirar();
     clearInterval(control);
     if (limitePausa) clearTimeout(limitePausa);
     reproductor?.cerrar();

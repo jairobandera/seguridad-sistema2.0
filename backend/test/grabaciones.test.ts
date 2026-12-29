@@ -81,7 +81,7 @@ describe("formato del video de la cámara", () => {
 
   it("no muestra nada hasta la primera imagen completa y avisa si es H.265", () => {
     const c = new ConversorGrabacion();
-    expect(c.agregar({ tipo: "parcial", datos: parcial })).toEqual([]);
+    expect(c.agregar({ tipo: "parcial", datos: parcial, crudo: parcial })).toEqual([]);
     const h265 = new SeparadorCuadros().agregar(Buffer.concat([segundo("2026-12-22 10:00:00")]))[0];
     expect(() => c.agregar({ ...h265, h264: false } as never)).toThrow(/H\.265/);
   });
@@ -229,6 +229,7 @@ describe("API de grabaciones", () => {
 
   it("valida la fecha y el horario, y la memoria externa todavía no está", async () => {
     for (const q of ["", "fecha=2026-13-01", "fecha=2026-02-30", "fecha=ayer"]) expect((await pedir(1, q)).status).toBe(400);
+    // La casa no la tiene contratada
     expect((await pedir(1, "fecha=2026-12-22&origen=EXTERNA")).body.error).toBe("sin_memoria_externa");
     expect((await sesion(1, { desde: rango.hasta, hasta: rango.desde })).status).toBe(400);
     expect((await sesion(1, { ...rango, hasta: "2026-12-23 10:00:00" })).status).toBe(400);

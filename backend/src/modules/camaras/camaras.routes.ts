@@ -7,6 +7,8 @@ import { HttpError, noEncontrado, prohibido } from "../../core/errores";
 import { leerId } from "../../core/validar";
 import { requerirRol, usuarioDe } from "../../core/auth/middleware";
 import { aMs, aTexto, REGEX_MOMENTO } from "./grabaciones";
+import { nubeConfigurada, probarNube } from "../../core/nube";
+import { diasEnNube, exigirMemoriaExterna, nubeDelDia, usoDeNube } from "./grabacionesNube";
 import { CODIGOS_MARCA, esDvrip, marcaDe } from "./marcas";
 import { go2rtcConfigurado } from "./go2rtc";
 import {
@@ -35,7 +37,7 @@ export const camarasRouter = Router();
 
 export const MAX_CAMARAS_POR_CASA = 16;
 
-const camaraDTO = (c: Camara) => ({
+const camaraDTO = (c: Camara, memoriaExterna?: boolean) => ({
   id: c.id,
   casaId: c.casaId,
   nombre: c.nombre,
@@ -43,6 +45,8 @@ const camaraDTO = (c: Camara) => ({
   tienePtz: c.tienePtz,
   orden: c.orden,
   activa: c.activa,
+  /** La casa tiene contratada la memoria externa (solo en la lista de la casa) */
+  ...(memoriaExterna === undefined ? {} : { memoriaExterna }),
 });
 
 /** Para el panel admin: todo menos la contraseña. */
@@ -68,8 +72,12 @@ camarasRouter.get("/casa/:casaId", async (req, res) => {
   const u = usuarioDe(req);
   const casaId = leerId(req.params.casaId);
   await verificarAccesoCamaras(u, casaId);
-  const camaras = await prisma.camara.findMany({ where: { casaId, activa: true }, orderBy: ordenCamaras });
-  res.json(camaras.map(camaraDTO));
+  const [camaras, casa] = await Promise.all([
+    prisma.camara.findMany({ where: { casaId, activa: true }, orderBy: ordenCamaras }),
+    prisma.casa.findUnique({ where: { id: casaId }, select: { memoriaExterna: true } }),
+  ]);
+  const externa = !!casa?.memoriaExterna && nubeConfigurada();
+  res.json(camaras.map((c) => camaraDTO(c, externa)));
 });
 
 camarasRouter.get("/:id/foto", async (req, res) => {
@@ -92,7 +100,7 @@ camarasRouter.post("/:id/sesion", async (req, res) => {
   res.json({ url: `/api/camaras/video?pase=${pase}`, venceEn });
 });
 
-// Dónde están guardadas: INTERNA = tarjeta SD de la cámara. EXTERNA = nube, todavía no existe.
+// Dónde están guardadas: INTERNA = tarjeta SD de la cámara. EXTERNA = nube (si la casa la tiene contratada).
 const origenGrabacion = z.enum(["INTERNA", "EXTERNA"]).default("INTERNA");
 const fechaGrabacion = z
   .string()
@@ -103,15 +111,14 @@ const momentoGrabacion = z
   .regex(REGEX_MOMENTO, "Horario inválido")
   .refine((t) => aTexto(aMs(t) || 0) === t, "Horario inválido");
 
-function soloInterna(origen: "INTERNA" | "EXTERNA") {
-  if (origen === "EXTERNA") throw new HttpError(400, "sin_memoria_externa", "La memoria externa todavía no está disponible");
-}
-
 /** Qué hay grabado un día (hora de la cámara) y estado de la memoria. */
 camarasRouter.get("/:id/grabaciones", async (req, res) => {
   const camara = await camaraVisible(usuarioDe(req), leerId(req.params.id));
   const { fecha, origen } = z.object({ fecha: fechaGrabacion, origen: origenGrabacion }).parse(req.query);
-  soloInterna(origen);
+  if (origen === "EXTERNA") {
+    await exigirMemoriaExterna(camara);
+    return void res.json({ origen, fecha, memoria: null, ...(await nubeDelDia(camara, fecha)) });
+  }
   res.json({ origen, ...(await grabacionesDelDia(camara, fecha)) });
 });
 
@@ -121,7 +128,10 @@ camarasRouter.get("/:id/grabaciones/dias", async (req, res) => {
   const { mes, origen } = z
     .object({ mes: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/, "Mes inválido"), origen: origenGrabacion })
     .parse(req.query);
-  soloInterna(origen);
+  if (origen === "EXTERNA") {
+    await exigirMemoriaExterna(camara);
+    return void res.json({ mes, dias: await diasEnNube(camara.id, mes) });
+  }
   res.json({ mes, dias: await diasConGrabaciones(camara, mes) });
 });
 
@@ -136,8 +146,8 @@ camarasRouter.post("/:id/grabaciones/sesion", async (req, res) => {
       path: ["hasta"],
     })
     .parse(req.body);
-  soloInterna(origen);
-  const { pase, venceEn } = crearPaseGrabacion({ camara, desde, hasta }, u.id);
+  if (origen === "EXTERNA") await exigirMemoriaExterna(camara);
+  const { pase, venceEn } = crearPaseGrabacion({ camara, origen, desde, hasta }, u.id);
   res.json({ url: `/api/camaras/grabacion?pase=${pase}`, venceEn });
 });
 
@@ -213,22 +223,29 @@ function datosParaBase(d: Partial<DatosCamara>) {
   };
 }
 
+const ajustesCasa = { id: true, direccionPublica: true, guardiaVeCamaras: true, memoriaExterna: true } as const;
+
 adminCamaras.get("/casa/:casaId", async (req, res) => {
   const casaId = leerId(req.params.casaId);
-  const casa = await prisma.casa.findUnique({ where: { id: casaId }, select: { id: true, direccionPublica: true, guardiaVeCamaras: true } });
+  const casa = await prisma.casa.findUnique({ where: { id: casaId }, select: ajustesCasa });
   if (!casa) throw noEncontrado("Casa no encontrada");
-  const [camaras, placa] = await Promise.all([
+  const [camaras, placa, uso] = await Promise.all([
     prisma.camara.findMany({ where: { casaId }, orderBy: ordenCamaras }),
     prisma.dispositivo.findFirst({
       where: { casaId, ipPublica: { not: null } },
       orderBy: [{ online: "desc" }, { ultimaConexion: { sort: "desc", nulls: "last" } }],
       select: { ipPublica: true },
     }),
+    usoDeNube(casaId),
   ]);
   res.json({
     ajustes: { ...casa, ipPublicaPlaca: placa?.ipPublica ?? null },
     videoDisponible: go2rtcConfigurado(),
-    camaras: camaras.map(camaraAdminDTO),
+    nubeDisponible: nubeConfigurada(),
+    camaras: camaras.map((c) => ({
+      ...camaraAdminDTO(c),
+      nube: { bytes: uso.get(c.id) ?? 0, copiaHasta: c.copiaHasta, copiaEn: c.copiaEn, copiaError: c.copiaError },
+    })),
   });
 });
 
@@ -238,14 +255,22 @@ adminCamaras.put("/casa/:casaId/ajustes", async (req, res) => {
     .object({
       direccionPublica: host.nullable().or(z.literal("").transform(() => null)).optional(),
       guardiaVeCamaras: z.boolean().optional(),
+      memoriaExterna: z.boolean().optional(),
     })
     .parse(req.body);
-  if (!(await prisma.casa.findUnique({ where: { id: casaId } }))) throw noEncontrado("Casa no encontrada");
+  const actual = await prisma.casa.findUnique({ where: { id: casaId } });
+  if (!actual) throw noEncontrado("Casa no encontrada");
   olvidarDireccionCasa(casaId);
+  const cambiaNube = datos.memoriaExterna !== undefined && datos.memoriaExterna !== actual.memoriaExterna;
+  if (cambiaNube && datos.memoriaExterna) {
+    if (!nubeConfigurada()) throw new HttpError(503, "nube_no_configurada", "Faltan las variables de Backblaze en el servidor");
+    // Si estuvo apagada mucho tiempo, no se sube todo lo atrasado: se empieza desde el último día
+    await prisma.camara.updateMany({ where: { casaId, copiaHasta: { lt: aTexto(Date.now() - 24 * 3_600_000) } }, data: { copiaHasta: null } });
+  }
   const casa = await prisma.casa.update({
     where: { id: casaId },
-    data: datos,
-    select: { id: true, direccionPublica: true, guardiaVeCamaras: true },
+    data: { ...datos, ...(cambiaNube ? { memoriaExternaBaja: datos.memoriaExterna ? null : new Date() } : {}) },
+    select: ajustesCasa,
   });
   res.json(casa);
 });
@@ -336,6 +361,11 @@ adminCamaras.delete("/:id", async (req, res) => {
   await prisma.camara.delete({ where: { id } });
   await olvidarCamara(id, true);
   res.status(204).end();
+});
+
+/** Prueba la memoria externa: guarda, lee y borra un archivo chico en Backblaze. */
+adminCamaras.post("/nube/probar", async (_req, res) => {
+  res.json(await probarNube());
 });
 
 /**

@@ -9,6 +9,7 @@ import { detenerManejadoresMqtt, iniciarManejadoresMqtt } from "./modules/dispos
 import { detenerMantenimiento, iniciarMantenimiento } from "./modules/mantenimiento/mantenimiento";
 import { cerrarVideoCamaras, iniciarVideoCamaras } from "./modules/camaras/video.ws";
 import { cerrarVideoGrabaciones, iniciarVideoGrabaciones } from "./modules/camaras/grabaciones.ws";
+import { detenerCopias, iniciarCopias } from "./modules/camaras/copia";
 
 const server = http.createServer(crearApp());
 iniciarSocket(server);
@@ -17,6 +18,7 @@ iniciarVideoCamaras(server);
 iniciarVideoGrabaciones(server);
 iniciarManejadoresMqtt();
 iniciarMantenimiento();
+iniciarCopias();
 
 server.listen(config.PORT, "0.0.0.0", () => {
   logger.info(`Servidor escuchando en http://0.0.0.0:${config.PORT}`);
@@ -28,6 +30,7 @@ async function apagar(senal: string) {
   cerrarVideoCamaras();
   cerrarVideoGrabaciones();
   detenerMantenimiento();
+  detenerCopias();
   await detenerManejadoresMqtt();
   await cerrarBroker();
   await prisma.$disconnect();
