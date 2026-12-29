@@ -9,6 +9,7 @@ import { ClienteOnvif, ErrorOnvif } from "./onvif";
 import { ClienteDvrip, ErrorDvrip } from "./dvrip";
 import { armarUrlRtsp, Calidad, esDvrip, marcaDe } from "./marcas";
 import { fotoStream, go2rtcConfigurado, nombreStream, probarRtsp, registrarStream, borrarStream } from "./go2rtc";
+import { Archivo, archivosDelDia, juntarTramos, memoriaDe, ReproductorGrabacion, SalidaVideo } from "./grabaciones";
 
 /** Lo mínimo para conectarse a una cámara (sirve también para probar una que todavía no se guardó). */
 export interface ConfigCamara {
@@ -214,6 +215,7 @@ export async function olvidarCamara(camaraId: number, borrarDeGo2rtc = false) {
   clientesDvrip.get(camaraId)?.cliente.cerrar();
   clientesDvrip.delete(camaraId);
   fotos.delete(camaraId);
+  for (const k of archivosPorDia.keys()) if (k.startsWith(`${camaraId}|`)) archivosPorDia.delete(k);
   for (const k of rutasOnvif.keys()) if (k.startsWith(`${camaraId}|`)) rutasOnvif.delete(k);
   if (borrarDeGo2rtc) await borrarStream(nombreStream(camaraId));
 }
@@ -266,6 +268,75 @@ export function usarPase(pase: string): { camaraId: number; usuarioId: number } 
   pases.delete(pase);
   if (!p || p.vence < Date.now()) return null;
   return { camaraId: p.camaraId, usuarioId: p.usuarioId };
+}
+
+// ---------------------------------------------------------------------------
+// Grabaciones de la tarjeta SD (solo cámaras ICSee por el 34567)
+// ---------------------------------------------------------------------------
+const ARCHIVOS_VIGENCIA_MS = 60_000;
+const archivosPorDia = new Map<string, { archivos: Archivo[]; en: number }>();
+
+async function conexionGrabaciones(camara: Camara) {
+  if (!esDvrip(camara.marca)) {
+    throw new HttpError(400, "sin_grabaciones", "Esta cámara no permite ver las grabaciones de su tarjeta desde la app");
+  }
+  const c = configDe(camara);
+  return { c, d: destinoDe(c, await direccionCasa(camara.casaId)) };
+}
+
+async function archivosGrabados(camara: Camara, fecha: string): Promise<Archivo[]> {
+  const ahora = Date.now();
+  for (const [k, v] of archivosPorDia) if (ahora - v.en > ARCHIVOS_VIGENCIA_MS) archivosPorDia.delete(k);
+  const clave = `${camara.id}|${fecha}`;
+  const guardado = archivosPorDia.get(clave);
+  if (guardado) return guardado.archivos;
+  const { c, d } = await conexionGrabaciones(camara);
+  const archivos = await conOnvif(() => archivosDelDia(clienteDvrip(c, d), fecha));
+  archivosPorDia.set(clave, { archivos, en: Date.now() });
+  return archivos;
+}
+
+/** Qué hay grabado un día y cómo está la tarjeta. */
+export async function grabacionesDelDia(camara: Camara, fecha: string) {
+  const { c, d } = await conexionGrabaciones(camara);
+  const memoria = await conOnvif(() => memoriaDe(clienteDvrip(c, d)));
+  return { fecha, memoria, tramos: memoria ? juntarTramos(await archivosGrabados(camara, fecha)) : [] };
+}
+
+export interface PedidoGrabacion {
+  camara: Camara;
+  desde: string;
+  hasta: string;
+}
+
+/** Prepara la reproducción (el video sale por `alSalir`). */
+export async function abrirGrabacion(p: PedidoGrabacion, alSalir: (s: SalidaVideo) => void): Promise<ReproductorGrabacion> {
+  const { c, d } = await conexionGrabaciones(p.camara);
+  const archivos = await archivosGrabados(p.camara, p.desde.slice(0, 10));
+  return new ReproductorGrabacion({
+    conexion: { host: d.host, puerto: d.puertoRtsp, usuario: c.usuario, password: c.password, timeoutMs: 10_000 },
+    archivos,
+    desde: p.desde,
+    hasta: p.hasta,
+    alSalir,
+  });
+}
+
+const pasesGrabacion = new Map<string, PedidoGrabacion & { usuarioId: number; vence: number }>();
+
+export function crearPaseGrabacion(pedido: PedidoGrabacion, usuarioId: number): { pase: string; venceEn: string } {
+  const ahora = Date.now();
+  for (const [k, v] of pasesGrabacion) if (v.vence < ahora) pasesGrabacion.delete(k);
+  const pase = tokenAleatorio(24);
+  const vence = ahora + PASE_SEG * 1000;
+  pasesGrabacion.set(pase, { ...pedido, usuarioId, vence });
+  return { pase, venceEn: new Date(vence).toISOString() };
+}
+
+export function usarPaseGrabacion(pase: string): (PedidoGrabacion & { usuarioId: number }) | null {
+  const p = pasesGrabacion.get(pase);
+  pasesGrabacion.delete(pase);
+  return p && p.vence >= Date.now() ? p : null;
 }
 
 // ---------------------------------------------------------------------------

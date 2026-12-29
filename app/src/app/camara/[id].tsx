@@ -6,6 +6,7 @@ import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSesion } from "@/store/sesion";
 import { VisorVideo } from "@/components/camaras/VisorVideo";
+import { abrirGrabaciones } from "@/components/camaras/ListaCamaras";
 import { ControlPtz } from "@/components/camaras/ControlPtz";
 
 /**
@@ -14,7 +15,7 @@ import { ControlPtz } from "@/components/camaras/ControlPtz";
  * El video es el mismo elemento en los dos modos: no se corta al cambiar.
  */
 export default function VisorCamara() {
-  const { id, nombre, ptz, zoom } = useLocalSearchParams<{ id: string; nombre?: string; ptz?: string; zoom?: string }>();
+  const { id, nombre, ptz, zoom, casaId } = useLocalSearchParams<{ id: string; nombre?: string; ptz?: string; zoom?: string; casaId?: string }>();
   const usuario = useSesion((s) => s.usuario);
   const tema = useTheme();
   const insets = useSafeAreaInsets();
@@ -50,6 +51,9 @@ export default function VisorCamara() {
         <Appbar.Header>
           <Appbar.BackAction onPress={() => router.back()} />
           <Appbar.Content title={nombre ?? "Cámara"} />
+          {casaId ? (
+            <Appbar.Action icon="history" accessibilityLabel="Ver grabaciones" onPress={() => abrirGrabaciones(Number(casaId), camaraId)} />
+          ) : null}
           <Appbar.Action icon="fullscreen" accessibilityLabel="Pantalla completa" onPress={() => setCompleta(true)} />
         </Appbar.Header>
       ) : null}

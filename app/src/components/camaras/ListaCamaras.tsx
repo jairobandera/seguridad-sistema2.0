@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
-import { Icon, SegmentedButtons, Text, useTheme } from "react-native-paper";
+import { Button, Icon, SegmentedButtons, Text, useTheme } from "react-native-paper";
 import { router } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { camaras } from "@/api/endpoints";
@@ -15,10 +15,17 @@ const MAX_EN_VIVO = 4;
 /** Las Testigo / ICSee (puerto 34567) no tienen zoom óptico: en el visor se usa el zoom con los dedos */
 export const tieneZoomOptico = (c: Pick<Camara, "marca">) => c.marca !== "ICSEE_DVRIP";
 
+/** Solo las que se manejan por el protocolo de ICSee dejan ver su tarjeta SD */
+export const tieneGrabaciones = (c: Pick<Camara, "marca">) => c.marca === "ICSEE_DVRIP";
+
+export function abrirGrabaciones(casaId: number, camaraId?: number) {
+  router.push({ pathname: "/grabaciones/[casaId]", params: { casaId: String(casaId), ...(camaraId ? { camaraId: String(camaraId) } : {}) } });
+}
+
 export function abrirCamara(c: Camara) {
   router.push({
     pathname: "/camara/[id]",
-    params: { id: String(c.id), nombre: c.nombre, ptz: c.tienePtz ? "1" : "0", zoom: tieneZoomOptico(c) ? "1" : "0" },
+    params: { id: String(c.id), nombre: c.nombre, ptz: c.tienePtz ? "1" : "0", zoom: tieneZoomOptico(c) ? "1" : "0", casaId: tieneGrabaciones(c) ? String(c.casaId) : "" },
   });
 }
 
@@ -91,6 +98,11 @@ export function ListaCamaras({ casaId, vacioDetalle }: { casaId: number; vacioDe
           );
         })}
       </View>
+      {lista.some(tieneGrabaciones) ? (
+        <Button mode="contained-tonal" icon="history" onPress={() => abrirGrabaciones(casaId)}>
+          Ver grabaciones
+        </Button>
+      ) : null}
       {modo === "vivo" && lista.length > MAX_EN_VIVO ? (
         <Text variant="bodySmall" style={{ textAlign: "center", color: tema.colors.onSurfaceVariant }}>
           Se ven en vivo las primeras {MAX_EN_VIVO}. Tocá cualquier cámara para verla en grande.

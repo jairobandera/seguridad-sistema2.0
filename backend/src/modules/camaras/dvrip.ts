@@ -18,12 +18,20 @@ export class ErrorDvrip extends Error {
   constructor(
     mensaje: string,
     public codigo: CodigoErrorDvrip,
+    /** Código "Ret" que mandó la cámara, si respondió */
+    public ret?: number,
   ) {
     super(mensaje);
   }
 }
 
-export const MENSAJES = { LOGIN: 1000, KEEPALIVE: 1006, SYSINFO: 1020, PTZ: 1400 } as const;
+export const MENSAJES = { LOGIN: 1000, KEEPALIVE: 1006, SYSINFO: 1020, PTZ: 1400, REPRODUCIR: 1420, RECLAMAR: 1424, ARCHIVOS: 1440 } as const;
+
+// Video de una grabación: 1422 al reproducir, 1426 al descargar
+export const CODIGOS_VIDEO_GRABADO = [1422, 1426];
+
+// Respuestas que son "salió bien": 110 y 111 = búsqueda de archivos completa / en partes
+const RET_OK = [100, 110, 111, 515];
 
 const ALFABETO = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
@@ -53,6 +61,8 @@ export interface PaqueteDvrip {
   secuencia: number;
   codigo: number;
   datos: Record<string, unknown> | null;
+  /** Solo en los paquetes de video grabado: los bytes tal cual (vacío = terminó el archivo) */
+  video?: Buffer;
 }
 
 /** Separa los paquetes completos de lo que llegó por TCP (puede venir partido o varios juntos). */
@@ -63,15 +73,23 @@ export function leerPaquetes(buf: Buffer): { paquetes: PaqueteDvrip[]; resto: Bu
     if (buf[pos] !== 0xff) throw new ErrorDvrip("La cámara respondió algo que no es su protocolo", "respuesta");
     const largo = buf.readUInt32LE(pos + 16);
     if (buf.length - pos < 20 + largo) break;
-    const cuerpo = buf.subarray(pos + 20, pos + 20 + largo).toString("utf8").replace(/[\n\0\s]+$/, "");
+    const sesion = buf.readUInt32LE(pos + 4);
+    const secuencia = buf.readUInt32LE(pos + 8);
+    const codigo = buf.readUInt16LE(pos + 14);
+    const crudo = buf.subarray(pos + 20, pos + 20 + largo);
+    pos += 20 + largo;
+    if (CODIGOS_VIDEO_GRABADO.includes(codigo)) {
+      paquetes.push({ sesion, secuencia, codigo, datos: null, video: crudo });
+      continue;
+    }
+    const cuerpo = crudo.toString("utf8").replace(/[\n\0\s]+$/, "");
     let datos: Record<string, unknown> | null = null;
     try {
       datos = cuerpo ? (JSON.parse(cuerpo) as Record<string, unknown>) : null;
     } catch {
       datos = null;
     }
-    paquetes.push({ sesion: buf.readUInt32LE(pos + 4), secuencia: buf.readUInt32LE(pos + 8), codigo: buf.readUInt16LE(pos + 14), datos });
-    pos += 20 + largo;
+    paquetes.push({ sesion, secuencia, codigo, datos });
   }
   return { paquetes, resto: buf.subarray(pos) };
 }
@@ -99,6 +117,10 @@ export interface OpcionesDvrip {
   timeoutMs?: number;
   /** Se cierra la conexión pasado este tiempo sin uso */
   inactividadMs?: number;
+  /** Para ver grabaciones: recibe el video a medida que llega */
+  alVideo?: (datos: Buffer) => void;
+  /** Se cortó la conexión sin que se haya pedido */
+  alCortar?: () => void;
 }
 
 type Pendiente = { codigo: number; resolve: (p: PaqueteDvrip) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
@@ -119,6 +141,7 @@ export class ClienteDvrip {
   private inactividad: NodeJS.Timeout | null = null;
   private ultimoMovimiento: string | null = null;
   private ultimoEnvio = 0;
+  private cerrando = false;
   private readonly timeoutMs: number;
   private readonly inactividadMs: number;
 
@@ -165,6 +188,10 @@ export class ClienteDvrip {
     }
     this.buffer = r.resto;
     for (const p of r.paquetes) {
+      if (p.video) {
+        this.o.alVideo?.(p.video);
+        continue;
+      }
       // Respuesta a lo que pedimos = código + 1. Otros avisos de la cámara se ignoran.
       if (this.pendiente && p.codigo === this.pendiente.codigo + 1) {
         const { resolve, timer } = this.pendiente;
@@ -179,6 +206,7 @@ export class ClienteDvrip {
     if (this.latido) clearInterval(this.latido);
     if (this.inactividad) clearTimeout(this.inactividad);
     this.latido = this.inactividad = null;
+    const estabaConectado = !!this.socket;
     this.socket?.destroy();
     this.socket = null;
     this.listo = null;
@@ -188,6 +216,20 @@ export class ClienteDvrip {
       this.pendiente.reject(err);
       this.pendiente = null;
     }
+    if (estabaConectado && !this.cerrando) this.o.alCortar?.();
+  }
+
+  /** Manda algo sin esperar la respuesta. */
+  mandar(codigo: number, nombre: string, datos?: object) {
+    this.socket?.write(
+      armarPaquete(this.sesion, this.secuencia++, codigo, { Name: nombre, SessionID: textoSesion(this.sesion), ...(datos ? { [nombre]: datos } : {}) }),
+    );
+  }
+
+  /** Frena o retoma la llegada de video: mientras está en pausa, la cámara espera. */
+  pausarLectura(pausa: boolean) {
+    if (pausa) this.socket?.pause();
+    else this.socket?.resume();
   }
 
   private enviar(codigo: number, datos: object): Promise<PaqueteDvrip> {
@@ -221,6 +263,8 @@ export class ClienteDvrip {
     this.sesion = parseInt(String(r.datos?.SessionID ?? "0"), 16) || r.sesion;
     const cadaSeg = Math.max(5, Number(r.datos?.AliveInterval) || 20);
     this.latido = setInterval(() => {
+      // Viendo una grabación la respuesta queda detrás del video (o en pausa): no se espera
+      if (this.o.alVideo) return this.mandar(MENSAJES.KEEPALIVE, "KeepAlive");
       void this.enCola(() => this.enviar(MENSAJES.KEEPALIVE, { Name: "KeepAlive", SessionID: textoSesion(this.sesion) })).catch(() => {});
     }, cadaSeg * 1000);
   }
@@ -246,8 +290,8 @@ export class ClienteDvrip {
       await this.listo;
       const r = await this.enviar(codigo, { Name: nombre, SessionID: textoSesion(this.sesion), ...(datos ? { [nombre]: datos } : {}) });
       const ret = Number(r.datos?.Ret);
-      if (Number.isFinite(ret) && ret !== 100 && ret !== 515) {
-        throw new ErrorDvrip(`La cámara respondió con un error (código ${ret})`, "respuesta");
+      if (Number.isFinite(ret) && !RET_OK.includes(ret)) {
+        throw new ErrorDvrip(`La cámara respondió con un error (código ${ret})`, "respuesta", ret);
       }
       this.reprogramarCierre();
       return r.datos ?? {};
@@ -325,6 +369,8 @@ export class ClienteDvrip {
   }
 
   cerrar() {
+    this.cerrando = true;
     this.limpiar(new ErrorDvrip("Conexión cerrada", "sin_conexion"));
+    this.cerrando = false;
   }
 }

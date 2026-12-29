@@ -12,7 +12,7 @@
  * pellizcar = acercar/alejar (hasta 5x) · un dedo = moverse por la imagen ampliada · doble toque = acercar 2,5x
  * en ese punto o volver a tamaño normal. Solo agranda la imagen en el celular: la cámara no se entera.
  */
-const ZOOM_JS = `
+export const ZOOM_JS = `
 (function () {
   var v = document.getElementById("v");
   var cartel = document.getElementById("zoom");

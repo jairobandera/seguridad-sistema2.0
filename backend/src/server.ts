@@ -8,11 +8,13 @@ import { cerrarBroker, iniciarBroker } from "./core/mqtt/broker";
 import { detenerManejadoresMqtt, iniciarManejadoresMqtt } from "./modules/dispositivos/dispositivo.mqtt";
 import { detenerMantenimiento, iniciarMantenimiento } from "./modules/mantenimiento/mantenimiento";
 import { cerrarVideoCamaras, iniciarVideoCamaras } from "./modules/camaras/video.ws";
+import { cerrarVideoGrabaciones, iniciarVideoGrabaciones } from "./modules/camaras/grabaciones.ws";
 
 const server = http.createServer(crearApp());
 iniciarSocket(server);
 iniciarBroker(server);
 iniciarVideoCamaras(server);
+iniciarVideoGrabaciones(server);
 iniciarManejadoresMqtt();
 iniciarMantenimiento();
 
@@ -24,6 +26,7 @@ async function apagar(senal: string) {
   logger.info(`${senal}: cerrando...`);
   server.close();
   cerrarVideoCamaras();
+  cerrarVideoGrabaciones();
   detenerMantenimiento();
   await detenerManejadoresMqtt();
   await cerrarBroker();

@@ -6,6 +6,7 @@ import { cifrar } from "../../core/cripto";
 import { HttpError, noEncontrado, prohibido } from "../../core/errores";
 import { leerId } from "../../core/validar";
 import { requerirRol, usuarioDe } from "../../core/auth/middleware";
+import { aMs, aTexto, REGEX_MOMENTO } from "./grabaciones";
 import { CODIGOS_MARCA, esDvrip, marcaDe } from "./marcas";
 import { go2rtcConfigurado } from "./go2rtc";
 import {
@@ -14,7 +15,9 @@ import {
   configDe,
   controlarCamara,
   crearPase,
+  crearPaseGrabacion,
   fotoCamara,
+  grabacionesDelDia,
   olvidarCamara,
   olvidarDireccionCasa,
   posicionesGuardadas,
@@ -86,6 +89,45 @@ camarasRouter.post("/:id/sesion", async (req, res) => {
   await asegurarStream(camara);
   const { pase, venceEn } = crearPase(camara.id, u.id);
   res.json({ url: `/api/camaras/video?pase=${pase}`, venceEn });
+});
+
+// Dónde están guardadas: INTERNA = tarjeta SD de la cámara. EXTERNA = nube, todavía no existe.
+const origenGrabacion = z.enum(["INTERNA", "EXTERNA"]).default("INTERNA");
+const fechaGrabacion = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha inválida")
+  .refine((f) => aTexto(aMs(`${f} 00:00:00`) || 0).slice(0, 10) === f, "Fecha inválida");
+const momentoGrabacion = z
+  .string()
+  .regex(REGEX_MOMENTO, "Horario inválido")
+  .refine((t) => aTexto(aMs(t) || 0) === t, "Horario inválido");
+
+function soloInterna(origen: "INTERNA" | "EXTERNA") {
+  if (origen === "EXTERNA") throw new HttpError(400, "sin_memoria_externa", "La memoria externa todavía no está disponible");
+}
+
+/** Qué hay grabado un día (hora de la cámara) y estado de la memoria. */
+camarasRouter.get("/:id/grabaciones", async (req, res) => {
+  const camara = await camaraVisible(usuarioDe(req), leerId(req.params.id));
+  const { fecha, origen } = z.object({ fecha: fechaGrabacion, origen: origenGrabacion }).parse(req.query);
+  soloInterna(origen);
+  res.json({ origen, ...(await grabacionesDelDia(camara, fecha)) });
+});
+
+/** Pase de un solo uso para ver una grabación (WebSocket en /api/camaras/grabacion?pase=...). */
+camarasRouter.post("/:id/grabaciones/sesion", async (req, res) => {
+  const u = usuarioDe(req);
+  const camara = await camaraVisible(u, leerId(req.params.id));
+  const { desde, hasta, origen } = z
+    .object({ desde: momentoGrabacion, hasta: momentoGrabacion, origen: origenGrabacion })
+    .refine((d) => d.desde < d.hasta && d.desde.slice(0, 10) === d.hasta.slice(0, 10), {
+      message: "El horario de fin tiene que ser posterior al de inicio, en el mismo día",
+      path: ["hasta"],
+    })
+    .parse(req.body);
+  soloInterna(origen);
+  const { pase, venceEn } = crearPaseGrabacion({ camara, desde, hasta }, u.id);
+  res.json({ url: `/api/camaras/grabacion?pase=${pase}`, venceEn });
 });
 
 const esquemaPtz = z.discriminatedUnion("accion", [

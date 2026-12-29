@@ -142,6 +142,15 @@ Reiniciá la cámara para que tome la IP nueva.
 Si ICSee tiene la opción (⚙️ → Configuración de video / Codificación), elegí **H.264**: algunos celulares no
 reproducen H.265 en vivo. Si no aparece la opción, se deja como está.
 
+### 4.4 Grabaciones en la tarjeta SD (Testigo / ICSee)
+
+1. Poné la tarjeta con la cámara apagada (hasta 128 GB) y prendela.
+2. No hay que abrir otro puerto: usa el mismo **34567** del video.
+3. En la app: **Cámaras** → **Ver grabaciones** → elegí cámara, fecha y horario → **Aplicar**. Tocá la barra para ir a
+   una hora.
+4. La cámara graba **cuando hay movimiento** y, al llenarse la tarjeta, borra lo más viejo. Cuántos días entran depende
+   del movimiento: un mes son unas 5 horas de movimiento por día con 64 GB, o unas 10 horas con 128 GB (estimado).
+
 ---
 
 ## 5. En cada casa: abrir los puertos del router

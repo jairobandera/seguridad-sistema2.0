@@ -5,21 +5,23 @@ import type {
   Camara,
   CamaraAdmin,
   CamarasCasaAdmin,
-  CodigoMarca,
-  ResultadoPruebaCamara,
   Casa,
   CasaAdmin,
   CasaGuardia,
   CasaGuardiaDetalle,
+  CodigoMarca,
   Contacto,
   DispositivoAdmin,
   DispositivoCasa,
   EstadoCasa,
   EstadoSistema,
   Evento,
+  GrabacionesDia,
   Miembro,
+  OrigenGrabacion,
   Pagina,
   Paquete,
+  ResultadoPruebaCamara,
   ResumenGuardia,
   Rol,
   RolCasa,
@@ -121,6 +123,11 @@ export const camaras = {
   posiciones: (id: number) => api<{ posiciones: number[] | null }>(`/api/camaras/${id}/posiciones`),
   /** Ruta de la foto actual (se pide con el token en la cabecera) */
   rutaFoto: (id: number) => `/api/camaras/${id}/foto`,
+  grabaciones: (id: number, fecha: string, origen: OrigenGrabacion) =>
+    api<GrabacionesDia>(`/api/camaras/${id}/grabaciones?fecha=${fecha}&origen=${origen}`),
+  /** Pase de un solo uso (60 s) para ver una grabación por WebSocket */
+  sesionGrabacion: (id: number, d: { desde: string; hasta: string; origen: OrigenGrabacion }) =>
+    api<{ url: string; venceEn: string }>(`/api/camaras/${id}/grabaciones/sesion`, { metodo: "POST", cuerpo: d }),
 };
 
 // ---------------------------------------------------------------- Guardia

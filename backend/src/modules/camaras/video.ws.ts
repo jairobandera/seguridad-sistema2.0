@@ -20,7 +20,7 @@ const MAX_VIDEOS_POR_USUARIO = 8;
 const activosPorUsuario = new Map<number, number>();
 let wss: WebSocketServer | null = null;
 
-function rechazar(socket: Duplex, status: number, texto: string) {
+export function rechazar(socket: Duplex, status: number, texto: string) {
   socket.write(`HTTP/1.1 ${status} ${texto}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   socket.destroy();
 }

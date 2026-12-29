@@ -262,6 +262,18 @@ export interface Camara {
   activa: boolean;
 }
 
+/** Dónde están las grabaciones: INTERNA = tarjeta SD de la cámara; EXTERNA = nube (todavía no disponible). */
+export type OrigenGrabacion = "INTERNA" | "EXTERNA";
+
+/** Lo grabado un día. Las horas son las de la cámara ("AAAA-MM-DD HH:MM:SS"). */
+export interface GrabacionesDia {
+  origen: OrigenGrabacion;
+  fecha: string;
+  /** null = la cámara no tiene tarjeta */
+  memoria: { totalMb: number; libreMb: number; desde: string | null } | null;
+  tramos: { desde: string; hasta: string }[];
+}
+
 /** Panel admin: todo menos la contraseña. */
 export interface CamaraAdmin extends Camara {
   ipLocal: string;
