@@ -45,11 +45,10 @@ beforeEach(async () => {
 });
 
 describe("puerta", () => {
-  it("con la alarma desarmada solo registra (sin sirena para guardias)", async () => {
+  it("con la alarma desarmada no registra ni avisa, pero se ve abierta", async () => {
     await puerta(true);
-    const ev = await prisma.evento.findFirstOrThrow({ where: { tipo: "PUERTA_ABIERTA" }, include: { estado: true } });
-    expect(ev.severidad).toBe("INFO");
-    expect(ev.estado).toBeNull();
+    expect(await prisma.evento.count({ where: { tipo: "PUERTA_ABIERTA" } })).toBe(0);
+    expect((await prisma.dispositivo.findUniqueOrThrow({ where: { deviceId: DEVICE } })).puertaAbierta).toBe(true);
     expect(enviarSms).not.toHaveBeenCalled();
     const alarmas = vi.mocked(enviarPush).mock.calls.filter((c) => c[1].alarma);
     expect(alarmas).toHaveLength(0);
@@ -78,6 +77,7 @@ describe("puerta", () => {
   });
 
   it("descarta eventos repetidos (mismo seq) que reenvía la placa", async () => {
+    await cambiarAlarma(e.dueno.id, e.casa.id, true);
     await puerta(true, { seq: 5 });
     await puerta(true, { seq: 5 });
     await puerta(true, { seq: 3 });

@@ -8,6 +8,7 @@ import { enviarPush } from "../../core/notificaciones/push";
 import { enviarSms } from "../../core/notificaciones/sms";
 import { direccionCasa, eventoDTO, EventoDTO, incluirEvento } from "../eventos/evento.dto";
 import { aplanarBarrio, barrioConGuardiaDeCasa, guardiasDeCasa, selectCasaDireccion } from "../barrios/barrio.service";
+import { periodosArmada } from "../camaras/periodosAlarma";
 import { enviarComando } from "../../core/mqtt/comandos";
 
 /** Eventos más viejos que esto (llegados tarde desde la cola de la placa) no disparan alarma. */
@@ -181,6 +182,16 @@ function fechaDesdeTs(ts: number | undefined): Date {
   return new Date(ms);
 }
 
+/** ¿Estaba armada en ese momento? La placa manda segundos enteros: se mira el final de ese segundo. */
+async function estabaArmada(casaId: number, fechaHora: Date): Promise<boolean> {
+  const t = Math.min(fechaHora.getTime() + 999, Date.now());
+  return (await periodosArmada(casaId, t, t)).length > 0;
+}
+
+/**
+ * Actualiza cómo está la puerta y, solo si la alarma estaba armada en ese momento, lo registra en la actividad.
+ * Devuelve el evento registrado, o null si no se registró.
+ */
 export async function procesarEventoPuerta(
   disp: Dispositivo,
   e: { abierta: boolean; seq?: number; ts?: number },
@@ -208,6 +219,13 @@ export async function procesarEventoPuerta(
   const casa = await prisma.casa.findUnique({ where: { id: disp.casaId } });
   if (!casa) return null;
 
+  // Lo que la placa guardó sin conexión puede llegar con la alarma ya cambiada: se mira cómo estaba cuando pasó
+  const armada = casa.alarmaArmada && !atrasado ? true : await estabaArmada(casa.id, fechaHora);
+  if (!armada) {
+    await emitirEstadoCasa(casa.id);
+    return null;
+  }
+
   let severidad: Severidad = "INFO";
   if (e.abierta && casa.alarmaArmada && !disp.excluidoAlarma && !atrasado) {
     severidad = casa.retardoEntradaSeg > 0 ? "ALERTA" : "CRITICA";
@@ -218,7 +236,7 @@ export async function procesarEventoPuerta(
     severidad,
     casaId: casa.id,
     dispositivoId: disp.id,
-    alarmaArmada: casa.alarmaArmada,
+    alarmaArmada: true,
     fechaHora,
     seq: e.seq ?? null,
     origen: "MQTT",

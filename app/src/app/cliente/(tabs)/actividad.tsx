@@ -15,7 +15,7 @@ export default function Actividad() {
       {isLoading ? (
         <Cargando />
       ) : actual ? (
-        <ListaEventos queryKey={["eventos", actual.id, "lista"]} cargar={(cursor) => casas.eventos(actual.id, cursor)} />
+        <ListaEventos key={actual.id} plegable queryKey={["eventos", actual.id, "lista"]} cargar={(cursor) => casas.eventos(actual.id, cursor, 100)} />
       ) : (
         <Vacio icono="home-alert-outline" titulo="No tenés una casa asignada" />
       )}

@@ -71,13 +71,17 @@ casasRouter.put("/:id/alarma", async (req, res) => {
   res.json(await cambiarAlarma(u.id, id, armada, excluir));
 });
 
+// Con la alarma desarmada, las aberturas y la conexión son el uso normal de la casa: no van en la actividad.
+// (Las aberturas ya ni se registran; esto también tapa las anteriores)
+const SOLO_CON_ALARMA = ["PUERTA_ABIERTA", "PUERTA_CERRADA", "DISPOSITIVO_ONLINE", "DISPOSITIVO_OFFLINE"];
+
 casasRouter.get("/:id/eventos", async (req, res) => {
   const u = usuarioDe(req);
   const id = leerId(req.params.id);
   await verificarAccesoCasa(u, id);
   const { cursor, limit } = paginacion.parse(req.query);
   const filas = await prisma.evento.findMany({
-    where: { casaId: id, ...(cursor ? { id: { lt: cursor } } : {}) },
+    where: { casaId: id, NOT: { alarmaArmada: false, tipo: { in: SOLO_CON_ALARMA } }, ...(cursor ? { id: { lt: cursor } } : {}) },
     orderBy: { id: "desc" },
     take: limit + 1,
     include: incluirEvento,

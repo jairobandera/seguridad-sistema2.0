@@ -233,7 +233,7 @@ Base: `API_URL`. Autenticación: `Authorization: Bearer <accessToken>` (15 min).
 |---|---|---|
 | GET | `/api/casas/mias` | `[Casa]` con `paquete`, `barrio` (nombre), `rolCasa` y `estado: EstadoCasa` |
 | PUT | `/api/casas/:id/alarma` | `{armada, excluir?: number[]}` → `{estado, advertencia?: "puerta_abierta"}`. `excluir`: dispositivos que quedan afuera de este armado (armado parcial; al desarmar se limpia). No se puede dejar todo afuera |
-| GET | `/api/casas/:id/eventos?cursor=&limit=` | `{items:EventoDTO[], siguiente:number\|null}` |
+| GET | `/api/casas/:id/eventos?cursor=&limit=` | `{items:EventoDTO[], siguiente:number\|null}`. Las aberturas solo se registran con la alarma armada; las conexiones y desconexiones con la alarma desarmada no se incluyen |
 | GET | `/api/casas/:id/miembros` | `[{usuarioId,nombre,apellido,email,telefono,rol}]` |
 | POST | `/api/casas/:id/miembros` | `{email}` (DUEÑO) agrega un FAMILIAR existente |
 | DELETE | `/api/casas/:id/miembros/:usuarioId` | DUEÑO |
