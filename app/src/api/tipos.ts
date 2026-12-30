@@ -264,6 +264,15 @@ export interface Camara {
   memoriaExterna?: boolean;
 }
 
+export type LuzCamara = "APAGADA" | "AUTOMATICA" | "PRENDIDA";
+
+/** Ajustes de la cámara que se manejan desde el visor. null = esa cámara no lo permite. */
+export interface AjustesCamara {
+  movimiento: boolean | null;
+  /** AUTOMATICA = se prende de noche si detecta a alguien. OTRO = un modo elegido en ICSee */
+  luz: LuzCamara | "OTRO" | null;
+}
+
 /** Dónde están las grabaciones: INTERNA = tarjeta SD de la cámara; EXTERNA = nube (extra del plan). */
 export type OrigenGrabacion = "INTERNA" | "EXTERNA";
 

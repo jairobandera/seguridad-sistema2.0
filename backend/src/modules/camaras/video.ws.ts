@@ -35,11 +35,25 @@ export function iniciarVideoCamaras(server: http.Server) {
     if (!datos) return rechazar(socket, 401, "Unauthorized");
     if (!go2rtcConfigurado()) return rechazar(socket, 503, "Service Unavailable");
     if ((activosPorUsuario.get(datos.usuarioId) ?? 0) >= MAX_VIDEOS_POR_USUARIO) return rechazar(socket, 429, "Too Many Requests");
-    wss!.handleUpgrade(req, socket as Duplex & net.Socket, head, (cliente) => empalmar(cliente, datos.camaraId, datos.usuarioId));
+    wss!.handleUpgrade(req, socket as Duplex & net.Socket, head, (cliente) => empalmar(cliente, datos.camaraId, datos.usuarioId, datos.conSonido));
   });
 }
 
-function empalmar(cliente: WebSocket, camaraId: number, usuarioId: number) {
+const CODEC_SONIDO = /^(mp4a|flac|opus|pcm)/i;
+
+/** El pedido de video de la app sin los formatos de sonido: go2rtc manda solo la imagen. null = no es un pedido de video. */
+export function pedidoSinSonido(texto: string): string | null {
+  try {
+    const m = JSON.parse(texto) as { type?: string; value?: unknown };
+    if (m.type !== "mse") return null;
+    const codecs = String(m.value ?? "").split(",").map((c) => c.trim()).filter((c) => c && !CODEC_SONIDO.test(c));
+    return codecs.length ? JSON.stringify({ type: "mse", value: codecs.join(",") }) : null;
+  } catch {
+    return null;
+  }
+}
+
+function empalmar(cliente: WebSocket, camaraId: number, usuarioId: number, conSonido: boolean) {
   activosPorUsuario.set(usuarioId, (activosPorUsuario.get(usuarioId) ?? 0) + 1);
   const destino = new WebSocket(urlWsGo2rtc(nombreStream(camaraId)));
   const enEspera: { datos: RawData; binario: boolean }[] = [];
@@ -60,7 +74,10 @@ function empalmar(cliente: WebSocket, camaraId: number, usuarioId: number) {
     logger.debug({ camaraId, usuarioId, motivo }, "Cámara: video cerrado");
   };
 
-  cliente.on("message", (datos, binario) => {
+  cliente.on("message", (recibido, binario) => {
+    const pedido = conSonido ? null : pedidoSinSonido(String(recibido));
+    if (!conSonido && pedido === null) return;
+    const datos: RawData = pedido === null ? recibido : Buffer.from(pedido);
     if (destino.readyState === WebSocket.OPEN) destino.send(datos, { binary: binario });
     else if (enEspera.length < 20) enEspera.push({ datos, binario });
   });

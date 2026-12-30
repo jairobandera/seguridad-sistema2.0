@@ -234,7 +234,12 @@ En la app, en el visor de cada cámara:
 - **Mantener apretada una flecha** gira la cámara; al soltar se frena. Si se corta internet mientras gira, el servidor
   la frena solo a los 2–3 segundos.
 - **Lupa + / −**: zoom (si la cámara tiene).
-- **Posiciones 1 a 4**: tocar = ir. Mantener apretado = guardar hacia dónde mira ahora (la guardia no puede guardar).
+- **Posiciones 1 a 4**: tocar = ir. Mantener apretado = guardar hacia dónde mira ahora; si ya había una, pregunta antes de
+  reemplazarla. Las guardadas se ven pintadas (la guardia no puede guardar).
+- **Parlante** (sobre el video): escuchar o silenciar la cámara. Siempre arranca en silencio, el sonido no se guarda en la
+  memoria externa y la guardia no lo escucha.
+- **Detección de movimiento**: al desactivarla la cámara deja de grabar (graba por movimiento). El vivo sigue andando.
+- **Luz de la cámara**: apagada siempre, al detectar a alguien (de noche) o prendida.
 - **Pantalla completa**: botón arriba a la derecha (el video se ve acostado y sigue el control de giro).
 
 ---

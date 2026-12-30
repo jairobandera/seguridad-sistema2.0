@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Pressable, StyleSheet, View } from "react-native";
-import { Icon, Text, useTheme } from "react-native-paper";
+import { ActivityIndicator, Icon, Text, useTheme } from "react-native-paper";
 import * as Haptics from "expo-haptics";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { camaras, type AccionPtz } from "@/api/endpoints";
@@ -15,34 +15,36 @@ type Movimiento = { x?: number; y?: number; zoom?: number };
 
 /**
  * Control de giro: flechas (mantener apretado = gira, soltar = frena), zoom y posiciones guardadas
- * (tocar = ir, mantener apretado = guardar la posición actual).
+ * (tocar = ir, mantener apretado = guardar la posición actual; las que tienen algo guardado van pintadas).
  */
 export function ControlPtz({
   camaraId,
   puedeGuardar,
   compacto = false,
   conZoom = true,
-  alError,
+  alAvisar,
 }: {
   camaraId: number;
   puedeGuardar: boolean;
   compacto?: boolean;
   /** false = la cámara no tiene zoom óptico (Testigo): sin lupas, se hace zoom con los dedos sobre la imagen */
   conZoom?: boolean;
-  alError: (mensaje: string) => void;
+  alAvisar: (mensaje: string, ok: boolean) => void;
 }) {
   const tema = useTheme();
   const qc = useQueryClient();
   const repetidor = useRef<ReturnType<typeof setInterval> | null>(null);
   const [activo, setActivo] = useState<string | null>(null);
+  const [guardando, setGuardando] = useState<number | null>(null);
+  const clavePosiciones = ["camaras", "posiciones", camaraId];
   const posiciones = useQuery({
-    queryKey: ["camaras", "posiciones", camaraId],
+    queryKey: clavePosiciones,
     queryFn: () => camaras.posiciones(camaraId),
     enabled: !compacto,
     retry: false,
   });
 
-  const enviar = (a: AccionPtz) => camaras.ptz(camaraId, a).catch((e) => alError(mensajeDeError(e)));
+  const enviar = (a: AccionPtz) => camaras.ptz(camaraId, a).catch((e) => alAvisar(mensajeDeError(e), false));
 
   const soltar = () => {
     if (repetidor.current) clearInterval(repetidor.current);
@@ -88,24 +90,46 @@ export function ControlPtz({
     </Pressable>
   );
 
+  // null = todavía no se sabe (o la cámara no lo informa)
+  const guardadas = posiciones.data?.posiciones ?? null;
+
   const irA = (n: number) => {
     void Haptics.selectionAsync();
+    if (guardadas && !guardadas.includes(n)) {
+      alAvisar(`La posición ${n} está vacía.${puedeGuardar ? " Mantené apretado el número para guardarla." : ""}`, false);
+      return;
+    }
     void enviar({ accion: "ir", posicion: n });
   };
 
   const guardar = (n: number) => {
-    if (!puedeGuardar) return;
+    if (!puedeGuardar || guardando !== null) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    Alert.alert(`Guardar posición ${n}`, "La cámara va a recordar hacia dónde está mirando ahora.", [
-      { text: "Cancelar", style: "cancel" },
-      {
-        text: "Guardar",
-        onPress: async () => {
-          await enviar({ accion: "guardar", posicion: n });
-          qc.invalidateQueries({ queryKey: ["camaras", "posiciones", camaraId] });
-        },
-      },
-    ]);
+    const pisa = !!guardadas?.includes(n);
+    Alert.alert(
+      pisa ? `¿Reemplazar la posición ${n}?` : `Guardar posición ${n}`,
+      pisa
+        ? "Ya hay una guardada en este número. Se va a cambiar por hacia dónde mira la cámara ahora."
+        : "La cámara va a recordar hacia dónde está mirando ahora.",
+      [
+        { text: "Cancelar", style: "cancel" },
+        { text: pisa ? "Reemplazar" : "Guardar", onPress: () => void confirmarGuardado(n, pisa) },
+      ],
+    );
+  };
+
+  const confirmarGuardado = async (n: number, pisa: boolean) => {
+    setGuardando(n);
+    try {
+      await camaras.ptz(camaraId, { accion: "guardar", posicion: n });
+      qc.setQueryData<{ posiciones: number[] | null }>(clavePosiciones, (d) => ({ posiciones: [...new Set([...(d?.posiciones ?? []), n])] }));
+      alAvisar(pisa ? `Posición ${n} reemplazada` : `Posición ${n} guardada`, true);
+    } catch (e) {
+      alAvisar(`No se guardó la posición ${n}. ${mensajeDeError(e)}`, false);
+    } finally {
+      setGuardando(null);
+      void qc.invalidateQueries({ queryKey: clavePosiciones });
+    }
   };
 
   const cruz = (
@@ -136,7 +160,6 @@ export function ControlPtz({
     );
   }
 
-  const guardadas = new Set(posiciones.data?.posiciones ?? []);
   return (
     <View style={{ gap: 16 }}>
       <View style={{ flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 32 }}>
@@ -148,20 +171,32 @@ export function ControlPtz({
           Posiciones guardadas
         </Text>
         <View style={{ flexDirection: "row", justifyContent: "center", gap: 12 }}>
-          {POSICIONES.map((n) => (
-            <Pressable
-              key={n}
-              onPress={() => irA(n)}
-              onLongPress={() => guardar(n)}
-              delayLongPress={600}
-              style={[
-                estilos.posicion,
-                { borderColor: tema.colors.outline, backgroundColor: guardadas.has(n) ? tema.colors.primaryContainer : "transparent" },
-              ]}
-            >
-              <Text variant="titleMedium">{n}</Text>
-            </Pressable>
-          ))}
+          {POSICIONES.map((n) => {
+            const llena = !!guardadas?.includes(n);
+            return (
+              <Pressable
+                key={n}
+                accessibilityLabel={`Posición ${n}, ${llena ? "guardada" : "vacía"}`}
+                onPress={() => irA(n)}
+                onLongPress={() => guardar(n)}
+                delayLongPress={600}
+                style={[
+                  estilos.posicion,
+                  llena
+                    ? { borderColor: tema.colors.primary, backgroundColor: tema.colors.primary }
+                    : { borderColor: tema.colors.outline, backgroundColor: "transparent" },
+                ]}
+              >
+                {guardando === n ? (
+                  <ActivityIndicator size={18} color={llena ? tema.colors.onPrimary : tema.colors.primary} />
+                ) : (
+                  <Text variant="titleMedium" style={{ color: llena ? tema.colors.onPrimary : tema.colors.onSurface }}>
+                    {n}
+                  </Text>
+                )}
+              </Pressable>
+            );
+          })}
         </View>
         <Text variant="bodySmall" style={{ textAlign: "center", marginTop: 8, color: tema.colors.onSurfaceVariant }}>
           {puedeGuardar ? "Tocá para ir · Mantené apretado para guardar dónde mira ahora" : "Tocá un número para ir a esa posición"}

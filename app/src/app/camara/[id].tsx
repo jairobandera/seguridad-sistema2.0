@@ -8,6 +8,7 @@ import { useSesion } from "@/store/sesion";
 import { VisorVideo } from "@/components/camaras/VisorVideo";
 import { abrirGrabaciones } from "@/components/camaras/ListaCamaras";
 import { ControlPtz } from "@/components/camaras/ControlPtz";
+import { AjustesCamara } from "@/components/camaras/AjustesCamara";
 
 /**
  * Visor de una cámara: video en vivo grande y, si gira, las flechas, el zoom y las posiciones.
@@ -21,7 +22,11 @@ export default function VisorCamara() {
   const insets = useSafeAreaInsets();
   const { width: W, height: H } = useWindowDimensions();
   const [completa, setCompleta] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<{ mensaje: string; ok: boolean; en: number } | null>(null);
+  const avisar = (mensaje: string, ok: boolean) => setAviso({ mensaje, ok, en: Date.now() });
+  // Siempre se entra en silencio
+  const [conSonido, setConSonido] = useState(false);
+  const [tieneSonido, setTieneSonido] = useState(false);
   const camaraId = Number(id);
   const gira = ptz === "1";
   // Sin zoom óptico (Testigo): no hay lupas, el zoom se hace con los dedos sobre la imagen
@@ -37,6 +42,7 @@ export default function VisorCamara() {
   }, [completa]);
 
   if (!usuario) return <Redirect href="/" />;
+  // La guardia mira y gira; no escucha ni cambia nada de la cámara
   const puedeGuardar = usuario.rol !== "GUARDIA";
 
   // Acostado: un rectángulo de H x W girado 90° y centrado en la pantalla
@@ -59,7 +65,26 @@ export default function VisorCamara() {
       ) : null}
 
       <View style={estiloVideo}>
-        <VisorVideo camaraId={camaraId} style={StyleSheet.absoluteFill} />
+        <VisorVideo
+          camaraId={camaraId}
+          style={StyleSheet.absoluteFill}
+          conSonido={conSonido}
+          alSaberSonido={setTieneSonido}
+          alNoPoderSonar={() => {
+            setConSonido(false);
+            avisar("El celular no dejó habilitar el sonido. Tocá de nuevo el parlante.", false);
+          }}
+        />
+        {tieneSonido && puedeGuardar ? (
+          <IconButton
+            icon={conSonido ? "volume-high" : "volume-off"}
+            iconColor="#FFFFFF"
+            containerColor="rgba(0,0,0,0.45)"
+            style={{ position: "absolute", bottom: 8, left: 8 }}
+            onPress={() => setConSonido((s) => !s)}
+            accessibilityLabel={conSonido ? "Silenciar" : "Escuchar"}
+          />
+        ) : null}
         {completa ? (
           <>
             <IconButton
@@ -72,7 +97,7 @@ export default function VisorCamara() {
             />
             {gira ? (
               <View style={{ position: "absolute", right: 16, bottom: 16 }}>
-                <ControlPtz camaraId={camaraId} puedeGuardar={puedeGuardar} compacto conZoom={zoomOptico} alError={setError} />
+                <ControlPtz camaraId={camaraId} puedeGuardar={puedeGuardar} compacto conZoom={zoomOptico} alAvisar={avisar} />
               </View>
             ) : null}
           </>
@@ -89,18 +114,29 @@ export default function VisorCamara() {
               <Text variant="bodyMedium" style={{ textAlign: "center", marginBottom: 16, color: tema.colors.onSurfaceVariant }}>
                 Mantené apretada una flecha para girar la cámara
               </Text>
-              <ControlPtz camaraId={camaraId} puedeGuardar={puedeGuardar} conZoom={zoomOptico} alError={setError} />
+              <ControlPtz camaraId={camaraId} puedeGuardar={puedeGuardar} conZoom={zoomOptico} alAvisar={avisar} />
             </>
           ) : (
             <Text variant="bodyMedium" style={{ textAlign: "center", color: tema.colors.onSurfaceVariant }}>
               Esta cámara es fija (no gira).
             </Text>
           )}
+          {puedeGuardar ? <AjustesCamara camaraId={camaraId} alAvisar={avisar} /> : null}
         </ScrollView>
       ) : null}
 
-      <Snackbar visible={!!error} onDismiss={() => setError(null)} duration={4000} style={{ zIndex: 20 }}>
-        {error}
+      {/* La clave cambia con cada aviso: si no, el segundo aviso seguido desaparece con el tiempo del primero */}
+      <Snackbar
+        key={aviso?.en ?? 0}
+        visible={!!aviso}
+        onDismiss={() => setAviso(null)}
+        duration={4000}
+        icon="close"
+        onIconPress={() => setAviso(null)}
+        style={{ zIndex: 20, backgroundColor: aviso?.ok ? "#1B7F3B" : "#B3261E" }}
+        theme={{ colors: { inverseOnSurface: "#FFFFFF" } }}
+      >
+        {aviso ? `${aviso.ok ? "✓" : "✕"} ${aviso.mensaje}` : ""}
       </Snackbar>
     </View>
   );

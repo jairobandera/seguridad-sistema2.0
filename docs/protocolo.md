@@ -278,10 +278,14 @@ Ver (miembros de la casa, admin y guardia solo si `Casa.guardiaVeCamaras`):
 `GET /api/camaras/:id/foto` → JPEG (se guarda 15 s),
 `POST /api/camaras/:id/sesion` → `{url:"/api/camaras/video?pase=…", venceEn}` (pase de 60 s y un solo uso; 503 `video_no_configurado` sin go2rtc),
 `POST /api/camaras/:id/ptz` `{accion:"mover", x?, y?, zoom?}` (−1 a 1; la app lo repite cada ~1 s mientras se aprieta y el servidor frena a los 2,5 s sin repetición) | `{accion:"detener"}` | `{accion:"ir"|"guardar", posicion:1..8}` (la guardia no puede guardar) → 204,
-`GET /api/camaras/:id/posiciones` → `{posiciones:number[]}`.
+`GET /api/camaras/:id/posiciones` → `{posiciones:number[]|null}` (null = la cámara no lo informa). `ir` a una vacía da 404 `sin_posicion`; `guardar` pisa la que
+hubiera y da 502 `posicion_no_guardada` si la cámara no la guardó,
+`GET /api/camaras/:id/ajustes` → `{movimiento:boolean|null, luz:"APAGADA"|"AUTOMATICA"|"PRENDIDA"|"OTRO"|null}` (null = no lo permite; solo `ICSEE_DVRIP`) y
+`PUT /api/camaras/:id/ajustes` `{movimiento?, luz?}` → cómo quedó (la guardia no puede). Sin `movimiento` la cámara no graba.
 
 Video en vivo: WebSocket `GET /api/camaras/video?pase=…`. El backend lo empalma con go2rtc (`/api/ws?src=cam{id}`):
 la app manda `{"type":"mse","value":"<códecs>"}` y recibe `{"type":"mse","value":"video/mp4; codecs=…"}` y luego pedazos fMP4 binarios.
+El sonido viene en el mismo video (FLAC) y la app arranca en silencio. A la guardia el backend le manda solo la imagen.
 
 Grabaciones de la tarjeta SD (mismos permisos; solo `ICSEE_DVRIP`, las otras dan 400 `sin_grabaciones`). Las horas son las del
 reloj de la cámara, sin zona horaria. `origen` = `INTERNA` (por defecto) | `EXTERNA` (nube; 403 `sin_memoria_externa` si la casa no la
@@ -310,7 +314,8 @@ Admin (`/api/camaras/admin/…`): `GET casa/:casaId` → `{ajustes:{direccionPub
 Marca `ICSEE_DVRIP` (Testigo T889 y otras ICSee nuevas, sin RTSP ni ONVIF): video y giro por el protocolo propio de
 Xiongmai en un solo puerto (34567, guardado en `puertoRtsp`; `puertoOnvif` = null). El video lo trae go2rtc con
 `dvrip://usuario:clave@host:puerto?channel=0&subtype=0|1` y el giro va por `OPPTZControl` (backend/src/modules/camaras/dvrip.ts).
-`GET /api/camaras/:id/posiciones` devuelve `posiciones: null` en estas cámaras (no informan cuáles hay guardadas).
+Las posiciones guardadas se leen de `Uart.PTZPreset`, la detección de movimiento es `Detect.MotionDetect` (`Enable`) y la luz
+`Camera.WhiteLight` (`WorkMode`: `Close` | `Intelligent` | `KeepOpen`); se leen con el mensaje 1042 y se escriben enteras con el 1040.
 
 Dirección de la casa para llegar a las cámaras: `Casa.direccionPublica` (a mano) o, si no hay, `Dispositivo.ipPublica`
 (IPv4 pública desde la que se conectó la placa por MQTT; las privadas no se guardan). Con dirección pública se usan los

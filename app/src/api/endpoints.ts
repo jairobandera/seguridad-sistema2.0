@@ -1,5 +1,6 @@
 import { api, apiConEstado } from "./cliente";
 import type {
+  AjustesCamara,
   Barrio,
   CalidadCamara,
   Camara,
@@ -18,6 +19,7 @@ import type {
   EstadoSistema,
   Evento,
   GrabacionesDia,
+  LuzCamara,
   Miembro,
   OrigenGrabacion,
   Pagina,
@@ -122,6 +124,9 @@ export const camaras = {
   sesion: (id: number) => api<{ url: string; venceEn: string }>(`/api/camaras/${id}/sesion`, { metodo: "POST" }),
   ptz: (id: number, a: AccionPtz) => api<void>(`/api/camaras/${id}/ptz`, { metodo: "POST", cuerpo: a }),
   posiciones: (id: number) => api<{ posiciones: number[] | null }>(`/api/camaras/${id}/posiciones`),
+  ajustes: (id: number) => api<AjustesCamara>(`/api/camaras/${id}/ajustes`),
+  cambiarAjustes: (id: number, a: { movimiento?: boolean; luz?: LuzCamara }) =>
+    api<AjustesCamara>(`/api/camaras/${id}/ajustes`, { metodo: "PUT", cuerpo: a }),
   /** Ruta de la foto actual (se pide con el token en la cabecera) */
   rutaFoto: (id: number) => `/api/camaras/${id}/foto`,
   grabaciones: (id: number, fecha: string, origen: OrigenGrabacion) =>

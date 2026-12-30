@@ -25,7 +25,7 @@ export class ErrorDvrip extends Error {
   }
 }
 
-export const MENSAJES = { LOGIN: 1000, KEEPALIVE: 1006, SYSINFO: 1020, PTZ: 1400, REPRODUCIR: 1420, RECLAMAR: 1424, ARCHIVOS: 1440, HORA: 1452, DISCO: 1460 } as const;
+export const MENSAJES = { LOGIN: 1000, KEEPALIVE: 1006, SYSINFO: 1020, GUARDAR_CONFIG: 1040, LEER_CONFIG: 1042, PTZ: 1400, REPRODUCIR: 1420, RECLAMAR: 1424, ARCHIVOS: 1440, HORA: 1452, DISCO: 1460 } as const;
 
 // Video de una grabación: 1422 al reproducir, 1426 al descargar
 export const CODIGOS_VIDEO_GRABADO = [1422, 1426];
@@ -319,6 +319,15 @@ export class ClienteDvrip {
     };
   }
 
+  /** Una parte de la configuración de la cámara, tal cual la manda. */
+  async leerConfig(nombre: string): Promise<unknown> {
+    return (await this.pedir(MENSAJES.LEER_CONFIG, nombre))[nombre];
+  }
+
+  async guardarConfig(nombre: string, valor: object): Promise<void> {
+    await this.pedir(MENSAJES.GUARDAR_CONFIG, nombre, valor);
+  }
+
   private ptz(comando: string, preset: number) {
     return this.pedir(MENSAJES.PTZ, "OPPTZControl", {
       Command: comando,
@@ -333,11 +342,6 @@ export class ClienteDvrip {
         Tour: 0,
       },
     });
-  }
-
-  /** Deja la conexión abierta y con sesión iniciada (al abrir el visor), así el primer giro no espera el login. */
-  async preparar(): Promise<void> {
-    await this.pedir(MENSAJES.KEEPALIVE, "KeepAlive");
   }
 
   async mover(x: number, y: number, zoom: number): Promise<void> {
@@ -362,6 +366,19 @@ export class ClienteDvrip {
 
   irAPosicion(n: number) {
     return this.ptz("GotoPreset", n).then(() => undefined);
+  }
+
+  /** Números de las posiciones guardadas en la cámara. null = no lo informa. */
+  async posiciones(): Promise<number[] | null> {
+    let lista: unknown;
+    try {
+      lista = await this.leerConfig("Uart.PTZPreset"); // [[{ Id, PresetName }]]: una lista por canal
+    } catch (err) {
+      if (err instanceof ErrorDvrip && err.codigo === "respuesta") return null;
+      throw err;
+    }
+    if (!Array.isArray(lista)) return null;
+    return ((lista[0] ?? []) as { Id?: number }[]).map((p) => Number(p?.Id)).filter(Number.isInteger).sort((a, b) => a - b);
   }
 
   guardarPosicion(n: number) {

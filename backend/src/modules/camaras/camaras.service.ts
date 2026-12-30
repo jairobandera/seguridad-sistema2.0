@@ -10,6 +10,7 @@ import { ClienteDvrip, ErrorDvrip } from "./dvrip";
 import { armarUrlRtsp, Calidad, esDvrip, marcaDe } from "./marcas";
 import { fotoStream, go2rtcConfigurado, nombreStream, probarRtsp, registrarStream, borrarStream } from "./go2rtc";
 import { abrirDeNube } from "./grabacionesNube";
+import { AjustesCamara, cambiarAjustes, leerAjustes, Luz, SIN_AJUSTES } from "./ajustes";
 import { empezarAMirar } from "./uso";
 import {
   aMs,
@@ -271,22 +272,28 @@ export async function camaraVisible(u: UsuarioToken, camaraId: number): Promise<
 // Pases para ver el video: duran 60 s y sirven una sola vez (la app abre el WebSocket con él)
 // ---------------------------------------------------------------------------
 const PASE_SEG = 60;
-const pases = new Map<string, { camaraId: number; usuarioId: number; vence: number }>();
+interface PaseVideo {
+  camaraId: number;
+  usuarioId: number;
+  /** false = se manda solo la imagen */
+  conSonido: boolean;
+}
+const pases = new Map<string, PaseVideo & { vence: number }>();
 
-export function crearPase(camaraId: number, usuarioId: number): { pase: string; venceEn: string } {
+export function crearPase(camaraId: number, usuarioId: number, conSonido: boolean): { pase: string; venceEn: string } {
   const ahora = Date.now();
   for (const [k, v] of pases) if (v.vence < ahora) pases.delete(k);
   const pase = tokenAleatorio(24);
   const vence = ahora + PASE_SEG * 1000;
-  pases.set(pase, { camaraId, usuarioId, vence });
+  pases.set(pase, { camaraId, usuarioId, conSonido, vence });
   return { pase, venceEn: new Date(vence).toISOString() };
 }
 
-export function usarPase(pase: string): { camaraId: number; usuarioId: number } | null {
+export function usarPase(pase: string): PaseVideo | null {
   const p = pases.get(pase);
   pases.delete(pase);
   if (!p || p.vence < Date.now()) return null;
-  return { camaraId: p.camaraId, usuarioId: p.usuarioId };
+  return { camaraId: p.camaraId, usuarioId: p.usuarioId, conSonido: p.conSonido };
 }
 
 // ---------------------------------------------------------------------------
@@ -448,6 +455,7 @@ const FRENO_MS = 2500;
 const frenos = new Map<number, NodeJS.Timeout>();
 
 const nombrePosicion = (n: number) => `GuardiEl ${n}`;
+const sinPosicion = (n: number) => new HttpError(404, "sin_posicion", `La posición ${n} todavía no está guardada`);
 
 /** Lo que sabe hacer el control de giro, sea por ONVIF o por el protocolo propio de ICSee. */
 interface ControlGiro {
@@ -463,13 +471,19 @@ function controlDvrip(cliente: ClienteDvrip): ControlGiro {
   return {
     mover: (x, y, zoom) => cliente.mover(x, y, zoom),
     detener: () => cliente.detener(),
-    irA: (n) => cliente.irAPosicion(n),
-    guardar: (n) => cliente.guardarPosicion(n),
-    // La app lo pide al abrir el visor: se aprovecha para dejar la sesión con la cámara lista
-    guardadas: async () => {
-      await cliente.preparar();
-      return null;
+    irA: async (n) => {
+      // La cámara contesta "bien" aunque la posición no exista: se revisa antes
+      const hay = await cliente.posiciones();
+      if (hay && !hay.includes(n)) throw sinPosicion(n);
+      await cliente.irAPosicion(n);
     },
+    guardar: async (n) => {
+      await cliente.guardarPosicion(n);
+      const hay = await cliente.posiciones();
+      if (hay && !hay.includes(n)) throw new HttpError(502, "posicion_no_guardada", "La cámara no lo confirmó. Probá de nuevo.");
+    },
+    // La app lo pide al abrir el visor: de paso queda lista la sesión con la cámara
+    guardadas: async () => (await cliente.posiciones())?.filter((n) => n >= 1 && n <= 8) ?? null,
   };
 }
 
@@ -480,7 +494,7 @@ function controlOnvif(cliente: ClienteOnvif): ControlGiro {
     detener: () => cliente.detener(),
     irA: async (n) => {
       const p = await buscar(n);
-      if (!p) throw new HttpError(404, "sin_posicion", `La posición ${n} todavía no está guardada`);
+      if (!p) throw sinPosicion(n);
       await cliente.irAPreset(p.token);
     },
     guardar: async (n) => {
@@ -531,11 +545,25 @@ export async function controlarCamara(camara: Camara, a: AccionPtz): Promise<voi
   });
 }
 
-/** Posiciones guardadas (1 a 8) de una cámara. null = la cámara no lo informa (ICSee por el 34567). */
+/** Posiciones guardadas (1 a 8) de una cámara. null = la cámara no lo informa. */
 export async function posicionesGuardadas(camara: Camara): Promise<number[] | null> {
   if (!camara.tienePtz) return [];
   const control = await controlDe(camara);
   return conOnvif(() => control.guardadas());
+}
+
+// ---------------------------------------------------------------------------
+// Detección de movimiento y luz
+// ---------------------------------------------------------------------------
+/** Sin `cambios`, solo lee. Las marcas que no son ICSee por el 34567 no lo permiten. */
+export async function ajustesCamara(camara: Camara, cambios?: { movimiento?: boolean; luz?: Luz }): Promise<AjustesCamara> {
+  if (!esDvrip(camara.marca)) {
+    if (cambios) throw new HttpError(400, "sin_ajustes", "Esta cámara no permite cambiar eso desde la app");
+    return SIN_AJUSTES;
+  }
+  const c = configDe(camara);
+  const cliente = clienteDvrip(c, destinoDe(c, await direccionCasa(camara.casaId)));
+  return conOnvif(() => (cambios ? cambiarAjustes(cliente, cambios) : leerAjustes(cliente)));
 }
 
 // ---------------------------------------------------------------------------

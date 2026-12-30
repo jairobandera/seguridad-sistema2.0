@@ -5,7 +5,10 @@
  * soporta el celular>"}, recibe {"type":"mse","value":"video/mp4; codecs=..."} y después pedazos de video
  * fMP4 que se van agregando a un MediaSource. Se mantiene siempre cerca del final (en vivo) y descarta lo viejo.
  *
- * Avisa a la app con postMessage: reproduciendo | cerrado | error | formato (el celular no soporta el códec).
+ * Arranca en silencio; la app lo habilita o lo silencia con window.ponerSonido(true | false).
+ *
+ * Avisa a la app con postMessage: reproduciendo | cerrado | error | formato (el celular no soporta el códec) |
+ * sonido (mensaje "si" o "no": si la cámara manda sonido) | sin_permiso_sonido (el celular no dejó habilitarlo).
  */
 /**
  * Zoom digital con los dedos (como en ICSee), para cámaras sin zoom óptico:
@@ -121,6 +124,17 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
   var MS = window.ManagedMediaSource || window.MediaSource;
   if (!MS) { avisar("formato", "sin MediaSource"); return; }
 
+  window.ponerSonido = function (si) {
+    v.muted = !si;
+    if (!si || !v.paused) return;
+    v.play().catch(silenciar);
+  };
+  function silenciar() {
+    v.muted = true;
+    v.play().catch(function () {});
+    avisar("sin_permiso_sonido");
+  }
+
   var CODECS = ["avc1.640029", "avc1.64002A", "avc1.640033", "avc1.4D401F", "avc1.42E01E", "hvc1.1.6.L153.B0", "mp4a.40.2", "mp4a.40.5", "flac", "opus"];
   var soportados = CODECS.filter(function (c) {
     try { return MS.isTypeSupported('video/mp4; codecs="' + c + '"'); } catch (e) { return false; }
@@ -146,6 +160,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
             sb = ms.addSourceBuffer(m.value);
             sb.mode = "segments";
             sb.addEventListener("updateend", alTerminar);
+            avisar("sonido", /flac|mp4a|opus/i.test(m.value) ? "si" : "no");
           } catch (e) { avisar("formato", m.value); ws.close(); }
         } else if (m.type === "error") {
           avisar(/codec/i.test(String(m.value)) ? "formato" : "error", m.value);

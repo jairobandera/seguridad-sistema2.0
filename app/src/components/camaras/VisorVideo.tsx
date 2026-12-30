@@ -20,7 +20,24 @@ const MENSAJE_FORMATO =
  * Video en vivo de una cámara. Pide un pase al backend y abre el reproductor en un WebView.
  * Si se corta, reconecta solo (hasta 5 veces seguidas). Con la app en segundo plano se cierra para no gastar datos.
  */
-export function VisorVideo({ camaraId, style, compacto = false }: { camaraId: number; style?: StyleProp<ViewStyle>; compacto?: boolean }) {
+export function VisorVideo({
+  camaraId,
+  style,
+  compacto = false,
+  conSonido = false,
+  alSaberSonido,
+  alNoPoderSonar,
+}: {
+  camaraId: number;
+  style?: StyleProp<ViewStyle>;
+  compacto?: boolean;
+  /** Se escucha la cámara (se puede cambiar sin cortar el video) */
+  conSonido?: boolean;
+  /** Avisa si la cámara manda sonido */
+  alSaberSonido?: (tiene: boolean) => void;
+  alNoPoderSonar?: () => void;
+}) {
+  const web = useRef<WebView<object>>(null);
   // Cada conexión usa un pase nuevo: se guarda con el número de intento para el que se pidió
   const [pase, setPase] = useState<{ intento: number; url: string } | null>(null);
   const [estado, setEstado] = useState<Estado>({ tipo: "conectando" });
@@ -73,6 +90,11 @@ export function VisorVideo({ camaraId, style, compacto = false }: { camaraId: nu
     };
   }, [camaraId, intento, activa]);
 
+  const ponerSonido = (si: boolean) => web.current?.injectJavaScript(`window.ponerSonido && window.ponerSonido(${si}); true;`);
+  useEffect(() => {
+    ponerSonido(conSonido);
+  }, [conSonido]);
+
   const reintentarAMano = () => {
     reintentos.current = 0;
     setEstado({ tipo: "conectando" });
@@ -89,6 +111,12 @@ export function VisorVideo({ camaraId, style, compacto = false }: { camaraId: nu
     if (m.tipo === "reproduciendo") {
       reintentos.current = 0;
       setEstado({ tipo: "vivo" });
+      // Al reconectar el reproductor es nuevo y arranca en silencio
+      ponerSonido(conSonido);
+    } else if (m.tipo === "sonido") {
+      alSaberSonido?.(m.mensaje === "si");
+    } else if (m.tipo === "sin_permiso_sonido") {
+      alNoPoderSonar?.();
     } else if (m.tipo === "formato") {
       setEstado({ tipo: "error", mensaje: MENSAJE_FORMATO });
       setPase(null);
@@ -103,6 +131,7 @@ export function VisorVideo({ camaraId, style, compacto = false }: { camaraId: nu
       {url ? (
         <WebView
           key={url}
+          ref={web}
           source={{ html: htmlReproductor(url), baseUrl: API_URL }}
           originWhitelist={["*"]}
           onMessage={alMensaje}

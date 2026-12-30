@@ -14,6 +14,7 @@ import { diasEnNube, exigirMemoriaExterna, nubeDelDia, seEstaVaciando, usoDeNube
 import { CODIGOS_MARCA, esDvrip, marcaDe } from "./marcas";
 import { go2rtcConfigurado } from "./go2rtc";
 import {
+  ajustesCamara,
   asegurarStream,
   camaraVisible,
   configDe,
@@ -99,7 +100,8 @@ camarasRouter.post("/:id/sesion", async (req, res) => {
     throw new HttpError(503, "video_no_configurado", "El video de las cámaras todavía no está configurado en el servidor");
   }
   await asegurarStream(camara);
-  const { pase, venceEn } = crearPase(camara.id, u.id);
+  // La guardia ve la imagen, pero no escucha lo que se habla en la casa
+  const { pase, venceEn } = crearPase(camara.id, u.id, u.rol !== "GUARDIA");
   res.json({ url: `/api/camaras/video?pase=${pase}`, venceEn });
 });
 
@@ -202,6 +204,26 @@ camarasRouter.post("/:id/ptz", async (req, res) => {
 camarasRouter.get("/:id/posiciones", async (req, res) => {
   const camara = await camaraVisible(usuarioDe(req), leerId(req.params.id));
   res.json({ posiciones: await posicionesGuardadas(camara) });
+});
+
+/** Detección de movimiento y luz de la cámara. null = esa cámara no lo permite. */
+camarasRouter.get("/:id/ajustes", async (req, res) => {
+  const camara = await camaraVisible(usuarioDe(req), leerId(req.params.id));
+  res.json(await ajustesCamara(camara));
+});
+
+const esquemaAjustes = z
+  .object({ movimiento: z.boolean().optional(), luz: z.enum(["APAGADA", "AUTOMATICA", "PRENDIDA"]).optional() })
+  .refine((d) => d.movimiento !== undefined || d.luz !== undefined, "No hay nada para cambiar");
+
+camarasRouter.put("/:id/ajustes", async (req, res) => {
+  const u = usuarioDe(req);
+  const camara = await camaraVisible(u, leerId(req.params.id));
+  if (u.rol === "GUARDIA") throw prohibido("La guardia no puede cambiar los ajustes de la cámara");
+  const cambios = esquemaAjustes.parse(req.body);
+  const quedo = await ajustesCamara(camara, cambios);
+  logger.info({ camaraId: camara.id, usuarioId: u.id, ...cambios }, "Cámara: ajustes cambiados");
+  res.json(quedo);
 });
 
 // ---------------------------------------------------------------------------
