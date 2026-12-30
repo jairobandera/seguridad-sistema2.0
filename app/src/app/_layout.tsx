@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AppState, useColorScheme } from "react-native";
+import { AppState } from "react-native";
 import { Stack, ThemeProvider, router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { PaperProvider } from "react-native-paper";
@@ -8,6 +8,7 @@ import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-
 import * as Notifications from "expo-notifications";
 import { ApiError, renovarSesion } from "@/api/cliente";
 import { marcarCargado, useSesion } from "@/store/sesion";
+import { useOscuro } from "@/store/apariencia";
 import { conectarTiempoReal } from "@/realtime/socket";
 import { registrarPush } from "@/push/notificaciones";
 import { AlarmaOverlay } from "@/components/AlarmaOverlay";
@@ -100,7 +101,7 @@ function Sesion() {
 }
 
 export default function RootLayout() {
-  const oscuro = useColorScheme() === "dark";
+  const oscuro = useOscuro();
   const tema = oscuro ? temaOscuro : temaClaro;
   return (
     <SafeAreaProvider>

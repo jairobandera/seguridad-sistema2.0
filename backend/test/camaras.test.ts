@@ -320,7 +320,7 @@ describe("API de cámaras", () => {
 describe("protocolo propio de ICSee (puerto 34567)", () => {
   it("calcula el hash de la clave y elige el comando de giro", () => {
     expect(hashSofia("")).toBe("tlJwpbo6");
-    expect(comandoMovimiento(-0.5, 0.5, 0)).toBe("DirectionLeftUp");
+    expect(comandoMovimiento(-0.5, 0.5, 0)).toBe("DirectionRightUp");
     expect(comandoMovimiento(0, 0, -0.5)).toBe("ZoomWide");
     expect(comandoMovimiento(0, 0, 0)).toBeNull();
     expect(
@@ -368,7 +368,7 @@ describe("protocolo propio de ICSee (puerto 34567)", () => {
       await c.irAPosicion(2);
       c.cerrar();
       const ptz = recibidos.filter((p) => p.codigo === 1400).map((p) => `${p.datos?.OPPTZControl.Command}:${p.datos?.OPPTZControl.Parameter.Preset}`);
-      expect(ptz).toEqual(["DirectionLeft:65535", "DirectionLeft:-1", "DirectionUp:65535", "DirectionUp:-1", "SetPreset:2", "GotoPreset:2"]);
+      expect(ptz).toEqual(["DirectionRight:65535", "DirectionRight:-1", "DirectionUp:65535", "DirectionUp:-1", "SetPreset:2", "GotoPreset:2"]);
       expect(recibidos.filter((p) => p.codigo === 1000)).toHaveLength(1);
       expect(recibidos.slice(1).every((p) => p.datos?.SessionID === "0x0000000B")).toBe(true);
     } finally {

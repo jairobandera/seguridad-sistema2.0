@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { Linking, ScrollView } from "react-native";
-import { Banner, Button, Card, List, Snackbar, Text, useTheme } from "react-native-paper";
+import { Banner, Button, Card, List, SegmentedButtons, Snackbar, Text, useTheme } from "react-native-paper";
 import { router } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { yo } from "@/api/endpoints";
 import { mensajeDeError } from "@/api/cliente";
 import { NOMBRE_APP, VERSION_APP } from "@/config";
 import { useSesion } from "@/store/sesion";
+import { useApariencia, type Modo } from "@/store/apariencia";
 import { permisoPush, registrarPush, ultimoErrorPush } from "@/push/notificaciones";
 import { cerrarSesion } from "@/sesion/acciones";
 import { nombreCompleto } from "@/utils/formato";
@@ -14,11 +15,12 @@ import { formatoTelefono } from "@/utils/telefono";
 
 const ROLES = { ADMIN: "Administrador", GUARDIA: "Guardia", CLIENTE: "Cliente" } as const;
 
-/** Datos de la cuenta, notificaciones y cierre de sesión (todos los roles). */
+/** Datos de la cuenta, modo claro u oscuro, notificaciones y cierre de sesión (todos los roles). */
 export function Perfil() {
   const tema = useTheme();
   const qc = useQueryClient();
   const usuario = useSesion((s) => s.usuario);
+  const { modo, elegir } = useApariencia();
   const [conPermiso, setConPermiso] = useState(true);
   const [aviso, setAviso] = useState<string | null>(null);
   const [probando, setProbando] = useState(false);
@@ -70,6 +72,20 @@ export function Perfil() {
             description={usuario.telefono ? formatoTelefono(usuario.telefono) : "No cargado (pedile a la administración)"}
             left={(p) => <List.Icon {...p} icon="phone" />}
           />
+        </Card>
+        <Card>
+          <Card.Title title="Apariencia" subtitle={modo === "AUTO" ? "Igual que el celular" : modo === "OSCURO" ? "Siempre oscuro" : "Siempre claro"} />
+          <Card.Content>
+            <SegmentedButtons
+              value={modo}
+              onValueChange={(v) => elegir(v as Modo)}
+              buttons={[
+                { value: "AUTO", label: "Auto" },
+                { value: "CLARO", label: "Claro" },
+                { value: "OSCURO", label: "Oscuro" },
+              ].map((b) => ({ ...b, labelStyle: { fontSize: 13, marginHorizontal: 4 } }))}
+            />
+          </Card.Content>
         </Card>
         <Button mode="outlined" icon="bell-ring" onPress={probar} loading={probando}>
           Probar notificación

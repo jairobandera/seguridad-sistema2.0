@@ -27,7 +27,7 @@ export default function Mas() {
         <Divider />
         <List.Item
           title="Mi cuenta"
-          description="Datos, contraseña y notificaciones"
+          description="Datos, contraseña, notificaciones y modo claro u oscuro"
           left={(p) => <List.Icon {...p} icon="account-circle" />}
           right={(p) => <List.Icon {...p} icon="chevron-right" />}
           onPress={() => router.push("/cliente/perfil")}

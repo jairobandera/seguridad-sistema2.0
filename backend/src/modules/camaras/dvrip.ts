@@ -94,14 +94,18 @@ export function leerPaquetes(buf: Buffer): { paquetes: PaqueteDvrip[]; resto: Bu
   return { paquetes, resto: buf.subarray(pos) };
 }
 
-/** Comando de giro según la dirección (x: -1 izq / 1 der; y: -1 abajo / 1 arriba; zoom: -1 alejar / 1 acercar). */
+/**
+ * Comando de giro según la dirección (como se ve en la imagen). Estas cámaras tienen izquierda y derecha al revés: con
+ * "DirectionLeft" la imagen se va a la derecha (medido en dos T889). Arriba y abajo están bien.
+ * (x: -1 izq / 1 der; y: -1 abajo / 1 arriba; zoom: -1 alejar / 1 acercar)
+ */
 export function comandoMovimiento(x: number, y: number, zoom: number): string | null {
   if (zoom > 0.1) return "ZoomTile";
   if (zoom < -0.1) return "ZoomWide";
-  const h = x > 0.2 ? "Right" : x < -0.2 ? "Left" : "";
+  const h = x > 0.2 ? "Left" : x < -0.2 ? "Right" : "";
   const v = y > 0.2 ? "Up" : y < -0.2 ? "Down" : "";
   if (!h && !v) return null;
-  return `Direction${h}${v}`; // DirectionLeft, DirectionUp, DirectionLeftUp...
+  return `Direction${h}${v}`; // DirectionRight, DirectionUp, DirectionRightUp...
 }
 
 // "Preset" en un comando de dirección: 65535 = empezar a moverse; -1 = frenar
