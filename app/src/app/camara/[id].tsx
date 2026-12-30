@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { BackHandler, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
-import { Appbar, IconButton, Snackbar, Text, useTheme } from "react-native-paper";
+import { Alert, BackHandler, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Appbar, IconButton, Snackbar, Text, useTheme } from "react-native-paper";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -8,6 +8,8 @@ import { useSesion } from "@/store/sesion";
 import { VisorVideo } from "@/components/camaras/VisorVideo";
 import { abrirGrabaciones } from "@/components/camaras/ListaCamaras";
 import { ControlPtz } from "@/components/camaras/ControlPtz";
+import { DESCARGA_DETECTOR_MB } from "@/components/camaras/detector";
+import { useDeteccion } from "@/store/deteccion";
 import { AjustesCamara } from "@/components/camaras/AjustesCamara";
 
 /**
@@ -27,6 +29,9 @@ export default function VisorCamara() {
   // Siempre se entra en silencio
   const [conSonido, setConSonido] = useState(false);
   const [tieneSonido, setTieneSonido] = useState(false);
+  const { activa: detecta, descargada, activar } = useDeteccion();
+  // null = lista o apagada; número = descargando o preparando
+  const [avanceDetector, setAvanceDetector] = useState<number | null>(null);
   const camaraId = Number(id);
   const gira = ptz === "1";
   // Sin zoom óptico (Testigo): no hay lupas, el zoom se hace con los dedos sobre la imagen
@@ -44,6 +49,38 @@ export default function VisorCamara() {
   if (!usuario) return <Redirect href="/" />;
   // La guardia mira y gira; no escucha ni cambia nada de la cámara
   const puedeGuardar = usuario.rol !== "GUARDIA";
+
+  const cambiarDeteccion = () => {
+    const prender = () => {
+      setAvanceDetector(0);
+      activar(true);
+    };
+    if (detecta) {
+      setAvanceDetector(null);
+      activar(false);
+    } else if (descargada) prender();
+    else {
+      Alert.alert(
+        "Detectar personas",
+        `El celular recuadra a las personas mientras mirás la cámara. La primera vez descarga unos ${DESCARGA_DETECTOR_MB} MB y gasta un poco más de batería. Es una ayuda: a veces no reconoce a alguien tapado, lejos o a oscuras.`,
+        [
+          { text: "Cancelar", style: "cancel" },
+          { text: "Activar", onPress: prender },
+        ],
+      );
+    }
+  };
+  const alDetectar = (estado: number | "lista" | "error") => {
+    if (estado === "lista") {
+      setAvanceDetector(null);
+      if (!descargada) avisar("Detección de personas activada", true);
+      useDeteccion.getState().marcarDescargada();
+    } else if (estado === "error") {
+      setAvanceDetector(null);
+      activar(false);
+      avisar("No se pudo activar la detección de personas en este celular. Revisá tu internet y probá de nuevo.", false);
+    } else setAvanceDetector(estado);
+  };
 
   // Acostado: un rectángulo de H x W girado 90° y centrado en la pantalla
   const estiloVideo = completa
@@ -74,17 +111,35 @@ export default function VisorCamara() {
             setConSonido(false);
             avisar("El celular no dejó habilitar el sonido. Tocá de nuevo el parlante.", false);
           }}
+          conDeteccion={detecta}
+          alDetectar={alDetectar}
         />
-        {tieneSonido && puedeGuardar ? (
+        <View style={{ position: "absolute", bottom: 2, left: 2, flexDirection: "row", alignItems: "center" }}>
+          {tieneSonido && puedeGuardar ? (
+            <IconButton
+              icon={conSonido ? "volume-high" : "volume-off"}
+              iconColor="#FFFFFF"
+              containerColor="rgba(0,0,0,0.45)"
+              onPress={() => setConSonido((s) => !s)}
+              accessibilityLabel={conSonido ? "Silenciar" : "Escuchar"}
+            />
+          ) : null}
           <IconButton
-            icon={conSonido ? "volume-high" : "volume-off"}
-            iconColor="#FFFFFF"
-            containerColor="rgba(0,0,0,0.45)"
-            style={{ position: "absolute", bottom: 8, left: 8 }}
-            onPress={() => setConSonido((s) => !s)}
-            accessibilityLabel={conSonido ? "Silenciar" : "Escuchar"}
+            icon={detecta ? "account-search" : "account-search-outline"}
+            iconColor={detecta ? "#00210E" : "#FFFFFF"}
+            containerColor={detecta ? "#3DDC84" : "rgba(0,0,0,0.45)"}
+            onPress={cambiarDeteccion}
+            accessibilityLabel={detecta ? "Dejar de detectar personas" : "Detectar personas"}
           />
-        ) : null}
+          {detecta && avanceDetector !== null ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4 }}>
+              <ActivityIndicator size={12} color="#FFFFFF" />
+              <Text variant="labelSmall" style={{ color: "#FFFFFF" }}>
+                {descargada || avanceDetector >= 100 ? "Preparando…" : `Descargando ${avanceDetector} %`}
+              </Text>
+            </View>
+          ) : null}
+        </View>
         {completa ? (
           <>
             <IconButton

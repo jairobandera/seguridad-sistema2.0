@@ -27,6 +27,8 @@ export function VisorVideo({
   conSonido = false,
   alSaberSonido,
   alNoPoderSonar,
+  conDeteccion = false,
+  alDetectar,
 }: {
   camaraId: number;
   style?: StyleProp<ViewStyle>;
@@ -36,6 +38,10 @@ export function VisorVideo({
   /** Avisa si la cámara manda sonido */
   alSaberSonido?: (tiene: boolean) => void;
   alNoPoderSonar?: () => void;
+  /** Recuadra a las personas (se puede cambiar sin cortar el video) */
+  conDeteccion?: boolean;
+  /** Cómo va la detección: 0 a 100 mientras se descarga, "lista" o "error" */
+  alDetectar?: (estado: number | "lista" | "error") => void;
 }) {
   const web = useRef<WebView<object>>(null);
   // Cada conexión usa un pase nuevo: se guarda con el número de intento para el que se pidió
@@ -94,6 +100,10 @@ export function VisorVideo({
   useEffect(() => {
     ponerSonido(conSonido);
   }, [conSonido]);
+  const ponerDeteccion = (si: boolean) => web.current?.injectJavaScript(`window.ponerDeteccion && window.ponerDeteccion(${si}); true;`);
+  useEffect(() => {
+    ponerDeteccion(conDeteccion);
+  }, [conDeteccion]);
 
   const reintentarAMano = () => {
     reintentos.current = 0;
@@ -111,8 +121,11 @@ export function VisorVideo({
     if (m.tipo === "reproduciendo") {
       reintentos.current = 0;
       setEstado({ tipo: "vivo" });
-      // Al reconectar el reproductor es nuevo y arranca en silencio
+      // Al reconectar el reproductor es nuevo: arranca en silencio y sin recuadros
       ponerSonido(conSonido);
+      ponerDeteccion(conDeteccion);
+    } else if (m.tipo === "deteccion") {
+      alDetectar?.(m.mensaje === "lista" || m.mensaje === "error" ? m.mensaje : Number(m.mensaje));
     } else if (m.tipo === "sonido") {
       alSaberSonido?.(m.mensaje === "si");
     } else if (m.tipo === "sin_permiso_sonido") {

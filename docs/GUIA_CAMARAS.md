@@ -238,6 +238,8 @@ En la app, en el visor de cada cámara:
   reemplazarla. Las guardadas se ven pintadas (la guardia no puede guardar).
 - **Parlante** (sobre el video): escuchar o silenciar la cámara. Siempre arranca en silencio, el sonido no se guarda en la
   memoria externa y la guardia no lo escucha.
+- **Persona con lupa** (sobre el video): recuadra a las personas mientras mirás en vivo. Lo analiza el celular (MediaPipe, de
+  Google), no el servidor; la primera vez descarga unos 11 MB. Es una ayuda visual: no avisa, no graba y no dispara la alarma.
 - **Detección de movimiento**: al desactivarla la cámara deja de grabar (graba por movimiento). El vivo sigue andando.
 - **Luz de la cámara**: apagada siempre, al detectar a alguien (de noche) o prendida.
 - **Pantalla completa**: botón arriba a la derecha (el video se ve acostado y sigue el control de giro).

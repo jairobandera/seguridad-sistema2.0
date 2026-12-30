@@ -1,3 +1,5 @@
+import { DETECTOR_CSS, DETECTOR_JS } from "./detector";
+
 /**
  * Página que corre dentro del WebView y reproduce el video en vivo.
  *
@@ -19,6 +21,7 @@ export const ZOOM_JS = `
 (function () {
   var v = document.getElementById("v");
   var cartel = document.getElementById("zoom");
+  var capa = document.getElementById("personas"); // los recuadros acompañan el zoom (solo en el video en vivo)
   var MAX = 5;
   var escala = 1, tx = 0, ty = 0;
   var gesto = null, ultimoToque = 0, ocultar = null;
@@ -33,6 +36,7 @@ export const ZOOM_JS = `
   function aplicar() {
     limitar();
     v.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + escala + ")";
+    if (capa) { capa.style.transform = v.style.transform; capa.style.setProperty("--e", escala); }
     if (escala > 1) {
       cartel.textContent = escala.toFixed(1).replace(".", ",") + "x";
       cartel.style.display = "block";
@@ -108,12 +112,14 @@ export function htmlReproductor(urlWs: string): string {
 <style>
 html,body{margin:0;padding:0;height:100%;background:#000;overflow:hidden;touch-action:none}
 video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;will-change:transform}
-#zoom{position:absolute;top:8px;right:8px;display:none;background:rgba(0,0,0,.55);color:#fff;font:600 13px sans-serif;padding:3px 9px;border-radius:12px}
+#zoom{position:absolute;top:8px;right:8px;display:none;background:rgba(0,0,0,.55);color:#fff;font:600 13px sans-serif;padding:3px 9px;border-radius:12px}${DETECTOR_CSS}
 </style>
 </head><body>
 <video id="v" autoplay muted playsinline></video>
+<div id="personas"></div>
 <div id="zoom"></div>
 <script>${ZOOM_JS}</script>
+<script>${DETECTOR_JS}</script>
 <script>
 (function () {
   var URL_WS = ${JSON.stringify(urlWs)};
