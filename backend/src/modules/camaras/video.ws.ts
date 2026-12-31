@@ -6,6 +6,7 @@ import { logger } from "../../core/logger";
 import { go2rtcConfigurado, nombreStream, urlWsGo2rtc } from "./go2rtc";
 import { usarPase } from "./camaras.service";
 import { empezarAMirar } from "./uso";
+import { ControlAtraso, leerVisto } from "./atraso";
 
 /**
  * Video en vivo: la app abre un WebSocket en /api/camaras/video?pase=... (pase de POST /api/camaras/:id/sesion)
@@ -58,6 +59,7 @@ function empalmar(cliente: WebSocket, camaraId: number, usuarioId: number, conSo
   const destino = new WebSocket(urlWsGo2rtc(nombreStream(camaraId)));
   const enEspera: { datos: RawData; binario: boolean }[] = [];
   const dejarDeMirar = empezarAMirar(camaraId);
+  const atraso = new ControlAtraso();
   let cerrado = false;
 
   const cerrar = (motivo: string) => {
@@ -71,10 +73,12 @@ function empalmar(cliente: WebSocket, camaraId: number, usuarioId: number, conSo
       if (ws.readyState === WebSocket.OPEN) ws.close(1000, motivo.slice(0, 100));
       else if (ws.readyState === WebSocket.CONNECTING) ws.terminate();
     }
-    logger.debug({ camaraId, usuarioId, motivo }, "Cámara: video cerrado");
+    logger.debug({ camaraId, usuarioId, motivo, saltos: atraso.saltos }, "Cámara: video cerrado");
   };
 
   cliente.on("message", (recibido, binario) => {
+    const visto = binario ? null : leerVisto(String(recibido));
+    if (visto !== null) return atraso.visto(visto);
     const pedido = conSonido ? null : pedidoSinSonido(String(recibido));
     if (!conSonido && pedido === null) return;
     const datos: RawData = pedido === null ? recibido : Buffer.from(pedido);
@@ -87,6 +91,7 @@ function empalmar(cliente: WebSocket, camaraId: number, usuarioId: number, conSo
   destino.on("message", (datos, binario) => {
     if (cliente.readyState !== WebSocket.OPEN) return;
     if (cliente.bufferedAmount > MAX_PENDIENTE_BYTES) return cerrar("lento");
+    if (binario && !atraso.pasa(datos as Buffer)) return;
     cliente.send(datos, { binary: binario });
   });
 

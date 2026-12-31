@@ -287,6 +287,9 @@ null = no la informa; solo `ICSEE_DVRIP`). Se le pregunta como mucho cada 5 s au
 
 Video en vivo: WebSocket `GET /api/camaras/video?pase=…`. El backend lo empalma con go2rtc (`/api/ws?src=cam{id}`):
 la app manda `{"type":"mse","value":"<códecs>"}` y recibe `{"type":"mse","value":"video/mp4; codecs=…"}` y luego pedazos fMP4 binarios.
+La app confirma cada 200 ms los bytes recibidos con `{"type":"visto","value":n}` (no llega a go2rtc): si lo último confirmado salió hace más de 2 s, el backend
+saltea imagen hasta la próxima completa (`atraso.ts`). A una app que no confirma se le manda todo.
+La app reproduce imagen y sonido por separado: estas cámaras apagan el micrófono mientras giran y, juntos, la imagen se quedaba esperando al sonido.
 El sonido viene en el mismo video (FLAC) y la app arranca en silencio. A la guardia el backend le manda solo la imagen.
 
 Grabaciones de la tarjeta SD (mismos permisos; solo `ICSEE_DVRIP`, las otras dan 400 `sin_grabaciones`). Las horas son las del
