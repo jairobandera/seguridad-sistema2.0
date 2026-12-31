@@ -7,6 +7,7 @@ import { camaras } from "@/api/endpoints";
 import type { Camara } from "@/api/tipos";
 import { Cargando, ErrorReintentar, Vacio } from "@/components/Estados";
 import { FotoCamara } from "./FotoCamara";
+import { SenalWifi } from "./SenalWifi";
 import { VisorVideo } from "./VisorVideo";
 
 // En el mosaico en vivo, más de 4 videos juntos es demasiado para el celular y los datos
@@ -92,6 +93,7 @@ export function ListaCamaras({ casaId, vacioDetalle }: { casaId: number; vacioDe
                 <Text variant="titleSmall" numberOfLines={1} style={{ flex: 1 }}>
                   {c.nombre}
                 </Text>
+                {tieneGrabaciones(c) ? <SenalWifi camaraId={c.id} nombre={c.nombre} /> : null}
                 {c.tienePtz ? <Icon source="rotate-3d-variant" size={16} color={tema.colors.onSurfaceVariant} /> : null}
               </View>
             </Pressable>

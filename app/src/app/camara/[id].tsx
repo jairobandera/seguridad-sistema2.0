@@ -11,6 +11,7 @@ import { ControlPtz } from "@/components/camaras/ControlPtz";
 import { DESCARGA_DETECTOR_MB } from "@/components/camaras/detector";
 import { useDeteccion } from "@/store/deteccion";
 import { AjustesCamara } from "@/components/camaras/AjustesCamara";
+import { SenalWifi } from "@/components/camaras/SenalWifi";
 
 /**
  * Visor de una cámara: video en vivo grande y, si gira, las flechas, el zoom y las posiciones.
@@ -139,6 +140,10 @@ export default function VisorCamara() {
               </Text>
             </View>
           ) : null}
+        </View>
+        {/* En pantalla completa, al lado del botón de salir */}
+        <View style={{ position: "absolute", top: completa ? 18 : 8, left: completa ? 60 : 8 }}>
+          <SenalWifi camaraId={camaraId} nombre={nombre ?? "Cámara"} sobreVideo />
         </View>
         {completa ? (
           <>

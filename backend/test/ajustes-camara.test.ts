@@ -19,6 +19,7 @@ import { crearApp } from "../src/app";
 import { firmarAcceso } from "../src/core/auth/tokens";
 import { armarPaquete, leerPaquetes } from "../src/modules/camaras/dvrip";
 import { olvidarCamara } from "../src/modules/camaras/camaras.service";
+import { interpretarSenal } from "../src/modules/camaras/wifi";
 import { pedidoSinSonido } from "../src/modules/camaras/video.ws";
 
 const app = crearApp();
@@ -27,7 +28,7 @@ const auth = (id: number, rol: Rol) => {
   return { Authorization: `Bearer ${firmarAcceso({ id, rol, ver: 0 })}` };
 };
 
-const cam = { config: {} as Record<string, unknown>, ptz: [] as string[], ignora: false };
+const cam = { config: {} as Record<string, unknown>, ptz: [] as string[], ignora: false, wifi: null as object | null, pedidosWifi: 0 };
 let servidor: net.Server;
 const abiertas = new Set<net.Socket>();
 
@@ -54,6 +55,9 @@ beforeAll(async () => {
             cam.config["Uart.PTZPreset"] = [[...lista, { Id: p.Parameter.Preset, PresetName: "" }]];
           }
           responder({}); // la cámara real contesta "bien" siempre, exista o no la posición
+        } else if (codigo === 1020 && nombre === "WifiRouteInfo") {
+          cam.pedidosWifi++;
+          responder(cam.wifi ? { Name: nombre, [nombre]: cam.wifi } : { Ret: 102 });
         } else responder({ AliveInterval: 30 });
       }
     });
@@ -66,6 +70,8 @@ beforeEach(async () => {
   Object.assign(cam, {
     ptz: [],
     ignora: false,
+    wifi: { SignalLevel: 78, Eth0Status: 0, WlanStatus: 1, WlanMac: "00:11:22:33:44:55" },
+    pedidosWifi: 0,
     config: {
       "Uart.PTZPreset": [null],
       "Detect.MotionDetect": [{ Enable: true, Level: 3, EventHandler: { RecordEnable: true } }],
@@ -148,6 +154,45 @@ describe("detección de movimiento y luz", () => {
     expect((await cambiar({})).status).toBe(400);
     expect((await cambiar({ luz: "ROJA" })).status).toBe(400);
     expect((cam.config["Detect.MotionDetect"] as { Enable: boolean }[])[0].Enable).toBe(true);
+  });
+});
+
+describe("señal WiFi", () => {
+  const senal = (quien = auth(1, "CLIENTE")) => request(app).get("/api/camaras/5/senal").set(quien);
+
+  it("da la que mide la cámara y no le repite la pregunta si la miran varios", async () => {
+    const r = await Promise.all([senal(), senal(), senal()]);
+    r.forEach((x) => expect(x.body).toEqual({ conexion: "WIFI", senal: 78 }));
+    expect((await senal()).body.senal).toBe(78);
+    expect(cam.pedidosWifi).toBe(1);
+  });
+
+  it("si no lo informa o es de otra marca, no inventa nada", async () => {
+    cam.wifi = null;
+    expect((await senal()).body).toEqual({ conexion: null, senal: null });
+    await olvidarCamara(5);
+    base.camara.marca = "TAPO";
+    expect((await senal()).body).toEqual({ conexion: null, senal: null });
+    expect(cam.pedidosWifi).toBe(1);
+  });
+
+  it("avisa si la cámara no responde", async () => {
+    base.camara.puertoRtsp = 1; // cerrado
+    const r = await senal();
+    expect([r.status, r.body]).toEqual([200, { conexion: "SIN_CONEXION", senal: null }]);
+  });
+
+  it("un ajeno no la ve", async () => {
+    expect((await senal(auth(9, "CLIENTE"))).status).toBe(404);
+    expect(cam.pedidosWifi).toBe(0);
+  });
+
+  it("distingue cable de WiFi y descarta valores sin sentido", () => {
+    expect(interpretarSenal({ SignalLevel: 60, Eth0Status: 1, WlanStatus: 1 })).toEqual({ conexion: "CABLE", senal: null });
+    expect(interpretarSenal({ SignalLevel: 84 })).toEqual({ conexion: "WIFI", senal: 84 });
+    for (const x of [{ SignalLevel: 0, WlanStatus: 1 }, { SignalLevel: 200, WlanStatus: 1 }, { SignalLevel: 50, WlanStatus: 0 }, {}, null, "x"]) {
+      expect(interpretarSenal(x).conexion).toBeNull();
+    }
   });
 });
 

@@ -273,6 +273,14 @@ export interface AjustesCamara {
   luz: LuzCamara | "OTRO" | null;
 }
 
+/** Señal WiFi que mide la propia cámara. */
+export interface SenalCamara {
+  /** null = la cámara no lo informa (otra marca) */
+  conexion: "WIFI" | "CABLE" | "SIN_CONEXION" | null;
+  /** 1 a 100. Solo con WIFI */
+  senal: number | null;
+}
+
 /** Dónde están las grabaciones: INTERNA = tarjeta SD de la cámara; EXTERNA = nube (extra del plan). */
 export type OrigenGrabacion = "INTERNA" | "EXTERNA";
 

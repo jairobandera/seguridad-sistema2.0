@@ -10,6 +10,7 @@ import type { CamaraAdmin } from "@/api/tipos";
 import { colores } from "@/tema";
 import { fechaBreve } from "@/utils/grabaciones";
 import { abrirCamara, tieneGrabaciones } from "./ListaCamaras";
+import { SenalWifi } from "./SenalWifi";
 import { VaciarMemoria } from "./VaciarMemoria";
 
 const gigas = (bytes: number) => (bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1).replace(".", ",")} GB`);
@@ -100,7 +101,14 @@ export function CamarasCasaAdmin({ casaId, tieneGuardia }: { casaId: number; tie
         <List.Item
           key={c.id}
           title={c.nombre}
-          description={`${c.ipLocal} · ${c.puertoRtspExterno ?? c.puertoRtsp}/${c.puertoOnvifExterno ?? c.puertoOnvif ?? "—"}${c.tienePtz ? " · gira" : ""}${c.activa ? "" : " · oculta"}`}
+          description={({ color, fontSize }) => (
+            <View style={{ gap: 2 }}>
+              <Text style={{ color, fontSize }}>
+                {`${c.ipLocal} · ${c.puertoRtspExterno ?? c.puertoRtsp}/${c.puertoOnvifExterno ?? c.puertoOnvif ?? "—"}${c.tienePtz ? " · gira" : ""}${c.activa ? "" : " · oculta"}`}
+              </Text>
+              {tieneGrabaciones(c) ? <SenalWifi camaraId={c.id} nombre={c.nombre} /> : null}
+            </View>
+          )}
           left={(p) => <List.Icon {...p} icon={c.tienePtz ? "cctv" : "camera-outline"} />}
           right={() => (
             <View style={{ flexDirection: "row" }}>

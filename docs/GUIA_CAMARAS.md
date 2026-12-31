@@ -242,6 +242,9 @@ En la app, en el visor de cada cámara:
   Google), no el servidor; la primera vez descarga unos 11 MB. Es una ayuda visual: no avisa, no graba y no dispara la alarma.
 - **Detección de movimiento**: al desactivarla la cámara deja de grabar (graba por movimiento). El vivo sigue andando.
 - **Luz de la cámara**: apagada siempre, al detectar a alguien (de noche) o prendida.
+- **Señal WiFi** (ícono con porcentaje, sobre el video, en la lista y en el panel): la mide la propia cámara. Desde 75 % es muy buena,
+  50 buena, 30 regular y menos es mala: conviene acercar el router o poner un repetidor. Se actualiza cada 10 s en el visor y cada 30
+  en la lista, así se puede mover la cámara y ver si mejora. No mide la velocidad de internet. Si va por cable o es de otra marca, no sale.
 - **Pantalla completa**: botón arriba a la derecha (el video se ve acostado y sigue el control de giro).
 
 ---

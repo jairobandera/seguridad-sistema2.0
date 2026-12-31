@@ -7,6 +7,7 @@ import { UsuarioToken } from "../../core/auth/tokens";
 import { verificarAccesoCasa } from "../../core/auth/acceso";
 import { ClienteOnvif, ErrorOnvif } from "./onvif";
 import { ClienteDvrip, ErrorDvrip } from "./dvrip";
+import { leerSenal, NO_INFORMA, type SenalCamara } from "./wifi";
 import { armarUrlRtsp, Calidad, esDvrip, marcaDe } from "./marcas";
 import { fotoStream, go2rtcConfigurado, nombreStream, probarRtsp, registrarStream, borrarStream } from "./go2rtc";
 import { abrirDeNube } from "./grabacionesNube";
@@ -235,6 +236,7 @@ export async function olvidarCamara(camaraId: number, borrarDeGo2rtc = false) {
   clientesDvrip.get(camaraId)?.cliente.cerrar();
   clientesDvrip.delete(camaraId);
   fotos.delete(camaraId);
+  senales.delete(camaraId);
   olvidarGrabaciones(camaraId);
   for (const k of rutasOnvif.keys()) if (k.startsWith(`${camaraId}|`)) rutasOnvif.delete(k);
   if (borrarDeGo2rtc) await borrarStream(nombreStream(camaraId));
@@ -564,6 +566,29 @@ export async function ajustesCamara(camara: Camara, cambios?: { movimiento?: boo
   const c = configDe(camara);
   const cliente = clienteDvrip(c, destinoDe(c, await direccionCasa(camara.casaId)));
   return conOnvif(() => (cambios ? cambiarAjustes(cliente, cambios) : leerAjustes(cliente)));
+}
+
+// ---------------------------------------------------------------------------
+// Señal WiFi
+// ---------------------------------------------------------------------------
+// Si varios miran la misma cámara se le pregunta una sola vez: así las consultas no se amontonan delante del giro
+const SENAL_MS = 5_000;
+const senales = new Map<number, { hasta: number; pedido: Promise<SenalCamara> }>();
+
+export async function senalCamara(camara: Camara): Promise<SenalCamara> {
+  if (!esDvrip(camara.marca)) return NO_INFORMA;
+  const previa = senales.get(camara.id);
+  if (previa && previa.hasta > Date.now()) return previa.pedido;
+  const c = configDe(camara);
+  const pedido = conOnvif(async () => leerSenal(clienteDvrip(c, destinoDe(c, await direccionCasa(camara.casaId)))));
+  // Mientras no contesta se espera la misma respuesta; después vale unos segundos
+  const entrada = { hasta: Infinity, pedido };
+  senales.set(camara.id, entrada);
+  try {
+    return await pedido;
+  } finally {
+    entrada.hasta = Date.now() + SENAL_MS;
+  }
 }
 
 // ---------------------------------------------------------------------------

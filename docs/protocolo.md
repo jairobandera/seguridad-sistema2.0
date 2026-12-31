@@ -282,6 +282,8 @@ Ver (miembros de la casa, admin y guardia solo si `Casa.guardiaVeCamaras`):
 hubiera y da 502 `posicion_no_guardada` si la cámara no la guardó,
 `GET /api/camaras/:id/ajustes` → `{movimiento:boolean|null, luz:"APAGADA"|"AUTOMATICA"|"PRENDIDA"|"OTRO"|null}` (null = no lo permite; solo `ICSEE_DVRIP`) y
 `PUT /api/camaras/:id/ajustes` `{movimiento?, luz?}` → cómo quedó (la guardia no puede). Sin `movimiento` la cámara no graba.
+`GET /api/camaras/:id/senal` → `{conexion:"WIFI"|"CABLE"|"SIN_CONEXION"|null, senal:1..100|null}`: la señal que mide la cámara (`WifiRouteInfo`, mensaje 1020;
+null = no la informa; solo `ICSEE_DVRIP`). Se le pregunta como mucho cada 5 s aunque la miren varios.
 
 Video en vivo: WebSocket `GET /api/camaras/video?pase=…`. El backend lo empalma con go2rtc (`/api/ws?src=cam{id}`):
 la app manda `{"type":"mse","value":"<códecs>"}` y recibe `{"type":"mse","value":"video/mp4; codecs=…"}` y luego pedazos fMP4 binarios.

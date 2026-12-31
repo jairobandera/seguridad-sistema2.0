@@ -28,6 +28,7 @@ import {
   olvidarDireccionCasa,
   posicionesGuardadas,
   probarCamara,
+  senalCamara,
   vaciarMemoriaInterna,
   verificarAccesoCamaras,
 } from "./camaras.service";
@@ -204,6 +205,12 @@ camarasRouter.post("/:id/ptz", async (req, res) => {
 camarasRouter.get("/:id/posiciones", async (req, res) => {
   const camara = await camaraVisible(usuarioDe(req), leerId(req.params.id));
   res.json({ posiciones: await posicionesGuardadas(camara) });
+});
+
+/** Señal WiFi que mide la cámara. La app la pregunta cada tanto mientras se la mira. */
+camarasRouter.get("/:id/senal", async (req, res) => {
+  const camara = await camaraVisible(usuarioDe(req), leerId(req.params.id));
+  res.json(await senalCamara(camara));
 });
 
 /** Detección de movimiento y luz de la cámara. null = esa cámara no lo permite. */

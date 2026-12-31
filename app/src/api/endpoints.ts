@@ -1,6 +1,7 @@
 import { api, apiConEstado } from "./cliente";
 import type {
   AjustesCamara,
+  SenalCamara,
   Barrio,
   CalidadCamara,
   Camara,
@@ -124,6 +125,8 @@ export const camaras = {
   sesion: (id: number) => api<{ url: string; venceEn: string }>(`/api/camaras/${id}/sesion`, { metodo: "POST" }),
   ptz: (id: number, a: AccionPtz) => api<void>(`/api/camaras/${id}/ptz`, { metodo: "POST", cuerpo: a }),
   posiciones: (id: number) => api<{ posiciones: number[] | null }>(`/api/camaras/${id}/posiciones`),
+  /** Señal WiFi que mide la cámara */
+  senal: (id: number) => api<SenalCamara>(`/api/camaras/${id}/senal`),
   ajustes: (id: number) => api<AjustesCamara>(`/api/camaras/${id}/ajustes`),
   cambiarAjustes: (id: number, a: { movimiento?: boolean; luz?: LuzCamara }) =>
     api<AjustesCamara>(`/api/camaras/${id}/ajustes`, { metodo: "PUT", cuerpo: a }),
