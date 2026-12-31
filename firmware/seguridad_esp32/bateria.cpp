@@ -25,6 +25,8 @@ int mvMaxCarga_ = 0;                 // tensión más alta durante la carga (si 
 unsigned long faseFinalDesde_ = 0;   // desde cuándo está en la fase final de la carga (0 = todavía no)
 float pctInicioFinal_ = 0;           // % que mostraba al entrar a la fase final
 unsigned long cargaSupuestaDesde_ = 0;  // la carga se supuso al arrancar (ver arrancoCargando)
+int mvInicioSupuesta_ = 0;              // tensión al suponerla: si no sube, no hay cargador
+int sinSubir_ = 0;                      // mediciones seguidas sin haber subido
 bool llenaEnchufada_ = false;        // terminó de cargar y el cargador sigue enchufado: "100 % Cargada" fijo
 
 // Último % guardado en la memoria (para cuando arranca con el cargador ya enchufado)
@@ -87,6 +89,7 @@ void olvidarBateria() {
   pctReportado_ = -1;
   bajasSeguidas_ = 0;
   cargando_ = false;
+  cargaSupuestaDesde_ = 0;
   llenaEnchufada_ = false;
   reajusteEn_ = 0;
   nRecientes_ = 0;
@@ -131,7 +134,6 @@ bool detectarCarga(int mv) {
   int caida = BATERIA_CAIDA_DESENCHUFE_MV;
   if (cargaSupuestaDesde_) {
     if (millis() - cargaSupuestaDesde_ < BATERIA_CARGA_SUPUESTA_MS) caida = BATERIA_CAIDA_SUPUESTA_MV;
-    else cargaSupuestaDesde_ = 0;
   }
   return mvMaxCarga_ - mv < caida;
 #endif
@@ -150,8 +152,21 @@ bool arrancoCargando(int mv, unsigned long ahora) {
   if (porcentaje(mv) < pctGuardado_ + BATERIA_SALTO_ARRANQUE_PCT) return false;
   pctReportado_ = pctGuardado_;
   cargaSupuestaDesde_ = marcaDeTiempo(ahora);
+  mvInicioSupuesta_ = mv;
+  sinSubir_ = 0;
   return true;
 #endif
+}
+
+// La carga supuesta no era tal: pusieron una pila cargada (la guardada estaba gastada). Se confirma 3 veces.
+bool pilaCambiada(int mv, unsigned long ahora) {
+  if (!cargando_ || !cargaSupuestaDesde_ || llenaEnchufada_) return false;
+  bool sube = mv - mvInicioSupuesta_ >= BATERIA_CAMBIADA_SUBE_MV;
+  if (sube || mv >= BATERIA_CAMBIADA_TOPE_MV || ahora - cargaSupuestaDesde_ < BATERIA_CAMBIADA_TRAS_MS) {
+    sinSubir_ = 0;
+    return false;
+  }
+  return ++sinSubir_ >= 3;
 }
 
 // Guarda el % en la memoria (sobrevive a que se apague): cuando cambia, como mucho cada 10 min
@@ -232,6 +247,15 @@ Lectura medir() {
     cargando_ = detectarCarga(mv);
   }
   recordar(mv);
+  if (pilaCambiada(mv, ahora)) {
+    // La tensión ya está asentada: se toma el % real de una, sin esperar el reajuste de "recién desenchufado"
+    cargando_ = antes = false;
+    cargaSupuestaDesde_ = 0;
+    mvSuave_ = mv;
+    bajasSeguidas_ = 0;
+    reajusteEn_ = 0;
+    pctReportado_ = porcentaje(mv);
+  }
 
   if (cargando_ && !antes) {
     // Recién enchufado: arranca desde el % que tenía (no desde la tensión, que subió de golpe)

@@ -19,7 +19,7 @@ aparece para subir el programa: mantené apretado **BOOT**, enchufala y soltalo.
 
 ### Pilas: una 18650 o dos en **paralelo**, nunca en serie
 - **Dos en paralelo** (+ con +, − con −): misma tensión (4,2 V), el doble de duración. Sirve para las dos placas
-  sin cambiar nada. Ponelas con la misma carga.
+  (poné `BATERIA_PILAS 2` en `config.h`). Ponelas con la misma carga.
 - **Dos en serie** (8,4 V): **no**. En la C3 quema el regulador (aguanta ~6 V) y en las dos placas el divisor
   llevaría 4,2 V al pin de la batería (el máximo es ~3,3 V).
 
@@ -110,6 +110,13 @@ de 9 % a 88 %). Ahora la placa:
   20 min: se desenchufaba con la pila al ~80 %, al desenchufar "bajaba" a 82 % y duraba la mitad que cargada afuera);
 - al desenchufar, a los 5 min toma el % real de la tensión, y **sin cargador el % solo baja, de a 1 punto** (nunca
   salta para abajo).
+
+**Una o dos pilas:** en `config.h`, `BATERIA_PILAS` es `1` (de entrada) o `2` (en paralelo). Se cambia antes de subir el programa
+a cada placa. Solo cambia el tiempo de carga calculado (con dos, el doble); el % sin cargador es igual.
+
+**Pila cambiada por una cargada (2.2.2):** si la anterior había quedado gastada, al prender la placa supone que está cargando
+y arranca desde el último %. Si a los 15 min la tensión no subió y está por debajo de 4,10 V, se da cuenta y muestra el % real.
+Recién sacada del cargador (más de 4,10 V) puede tardar más: hasta que la pila se asiente.
 
 **Cargador enchufado para siempre:** es seguro (el TP4056 corta a 4,2 V y el DW01 protege la pila) y para una alarma
 es lo ideal: si se corta la luz, la pila arranca llena. Al llenarse, el TP4056 descansa (la placa consume de la pila)

@@ -4,7 +4,7 @@
 // Protocolo: docs/protocolo.md
 // =====================================================================
 
-#define FW_VERSION "2.2.1"
+#define FW_VERSION "2.2.2"
 
 // ---------------------------------------------------------------------
 // Pines y ajustes de cada placa. Un solo firmware para las dos: se elige solo según la placa
@@ -44,6 +44,12 @@
 // ---------------------------------------------------------------------
 // Batería 18650 (ver firmware/README.md)
 // ---------------------------------------------------------------------
+// Cuántas pilas tiene ESTA placa: 1, o 2 en paralelo (+ con + y - con -). Cambiarlo antes de subir el programa.
+// Solo cambia cuánto se calcula que tarda en cargar; el % sin cargador sale de la tensión y es igual con 1 o 2.
+#define BATERIA_PILAS 1
+#if BATERIA_PILAS != 1 && BATERIA_PILAS != 2
+#error "BATERIA_PILAS tiene que ser 1 o 2"
+#endif
 #define BATERIA_DIVISOR 2.0f       // (R1 + R2) / R2: con dos resistencias iguales es 2.0
 // Ajuste fino con el multímetro: (lo que mide el multímetro) / (lo que dice "[bateria] ... mV"), ej. 1.03f
 #define BATERIA_CALIBRACION 1.0f
@@ -57,12 +63,12 @@
 // cargador el % solo baja (nunca "sube solo").
 #define BATERIA_SALTO_CARGA_MV 100       // subida de tensión que indica que enchufaron el cargador
 #define BATERIA_CAIDA_DESENCHUFE_MV 80   // caída desde el máximo de la carga que indica que lo desenchufaron
-#define BATERIA_CARGA_PCT_MIN 0.55f      // % por minuto cargando (TP4056 a 1 A con una 18650 de ~2500 mAh: ~3 h)
+#define BATERIA_CARGA_PCT_MIN (0.55f / BATERIA_PILAS)  // % por minuto cargando (TP4056 a 1 A: ~3 h cada 18650 de ~2500 mAh)
 // En carga, a esta tensión empieza la fase final (el TP4056 mantiene 4,2 V y la corriente va bajando).
 // OJO: al llegar acá la pila tiene ~75-85 %, no está llena: antes se marcaba "Cargada" a los 20 min y al
 // desenchufar bajaba a ~82 % y duraba la mitad. La fase final de un TP4056 a 1 A dura ~1 h - 1 h 30.
 #define BATERIA_MV_CARGA_COMPLETA 4170
-#define BATERIA_LLENA_TRAS_MS (90UL * 60UL * 1000UL)  // tanto tiempo en la fase final = 100 % (cargada de verdad)
+#define BATERIA_LLENA_TRAS_MS (90UL * 60UL * 1000UL * BATERIA_PILAS)  // tanto tiempo en la fase final = 100 % (cargada de verdad)
 #define BATERIA_PCT_FASE_FINAL 85        // al entrar a la fase final el % no pasa de acá hasta que termine
 // Arranque con el cargador ya enchufado (se quedó sin pila y la enchufaron, o al subirle el programa):
 // el último % se guarda en la memoria; si al arrancar la tensión da este % más que lo guardado, la están
@@ -73,6 +79,11 @@
 // estaba enchufada (ej. una pila cargada afuera: baja sola unos mV en los primeros minutos)
 #define BATERIA_CARGA_SUPUESTA_MS (30UL * 60UL * 1000UL)
 #define BATERIA_CAIDA_SUPUESTA_MV 40
+// Y si pasado este tiempo la tensión no subió y sigue por debajo de lo que alcanza cualquier carga, no hay
+// cargador: cambiaron la pila por una cargada (medido: enchufada pasa los 4100 mV en ~10 min y no vuelve a bajar)
+#define BATERIA_CAMBIADA_TRAS_MS (15UL * 60UL * 1000UL)
+#define BATERIA_CAMBIADA_SUBE_MV 10
+#define BATERIA_CAMBIADA_TOPE_MV 4100
 #define BATERIA_REAJUSTE_MS (5UL * 60UL * 1000UL)     // tras desenchufar, se espera esto y se toma el % real
 // Cargador enchufado para siempre: al llenarse el TP4056 descansa (la placa consume de la pila) y vuelve a
 // cargar cuando baja a ~4,05 V. Mientras siga por encima de esto se sigue mostrando "100 % Cargada"; si baja
