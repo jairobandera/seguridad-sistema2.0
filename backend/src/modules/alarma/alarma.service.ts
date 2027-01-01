@@ -1,6 +1,5 @@
 import { Dispositivo, Severidad } from "@prisma/client";
 import { config } from "../../core/config";
-import { HttpError } from "../../core/errores";
 import { logger } from "../../core/logger";
 import { prisma } from "../../core/prisma";
 import { emitirCasa } from "../../core/socket";
@@ -9,7 +8,6 @@ import { enviarSms } from "../../core/notificaciones/sms";
 import { direccionCasa, eventoDTO, EventoDTO, incluirEvento } from "../eventos/evento.dto";
 import { aplanarBarrio, barrioConGuardiaDeCasa, guardiasDeCasa, selectCasaDireccion } from "../barrios/barrio.service";
 import { periodosArmada } from "../camaras/periodosAlarma";
-import { enviarComando } from "../../core/mqtt/comandos";
 
 /** Eventos más viejos que esto (llegados tarde desde la cola de la placa) no disparan alarma. */
 const MAX_ATRASO_ALARMA_MS = 15 * 60_000;
@@ -37,13 +35,19 @@ export async function estadoCasa(casaId: number) {
     bateria: d.bateria,
     cargando: d.cargando,
     /** Armado parcial: quedó afuera de la alarma (no la dispara) */
-    excluido: casa.alarmaArmada && d.excluidoAlarma,
+    excluido: (casa.alarmaArmada || casa.armandoDesde !== null) && d.excluidoAlarma,
+    /** Armado de este dispositivo: PENDIENTE, LISTO o FALLO (no respondió) */
+    armado: d.armado,
+    /** Duerme para ahorrar batería (con la alarma desarmada): se conecta un momento cada minuto */
+    durmiendo: d.durmiendo,
     firmwareVersion: d.firmwareVersion,
     ultimaConexion: d.ultimaConexion?.toISOString() ?? null,
   }));
   return {
     casaId: casa.id,
     alarmaArmada: casa.alarmaArmada,
+    // Se está armando: todavía no protege (falta que confirmen los dispositivos)
+    armando: casa.armandoDesde !== null,
     // Agregados: alguna abierta / todos conectados
     puertaAbierta: dispositivos.some((d) => d.puertaAbierta === true),
     online: dispositivos.length > 0 && dispositivos.every((d) => d.online),
@@ -104,7 +108,7 @@ export async function crearEvento(d: NuevoEvento): Promise<EventoDTO> {
 // ---------------------------------------------------------------------------
 // Destinatarios
 // ---------------------------------------------------------------------------
-async function destinatarios(casaId: number) {
+export async function destinatarios(casaId: number) {
   const [miembros, guardias] = await Promise.all([
     prisma.casaMiembro.findMany({
       where: { casaId, usuario: { activo: true } },
@@ -146,7 +150,7 @@ async function enviarSmsCasa(casaId: number, eventoId: number, cuerpo: string) {
 }
 
 /** Nombre del dispositivo para los mensajes ("Puerta trasera"), o un genérico. */
-const nombreDispositivo = (nombre: string | null | undefined, generico: string) => nombre?.trim() || generico;
+export const nombreDispositivo = (nombre: string | null | undefined, generico: string) => nombre?.trim() || generico;
 
 /** Alerta crítica: estado PENDIENTE para guardias (si la casa tiene), push con sirena y SMS. */
 async function dispararAlarma(evento: EventoDTO, casaId: number) {
@@ -189,12 +193,27 @@ async function estabaArmada(casaId: number, fechaHora: Date): Promise<boolean> {
 }
 
 /**
+ * ¿Pasó antes de armar y llegó después? (ej. salir, cerrar y armar mientras la placa se despierta). `hace` lo cuenta
+ * la placa con su propio reloj, así que no depende de que tenga bien la hora. Ante la duda (3 s), suena.
+ */
+const MARGEN_ANTES_DE_ARMAR_MS = 3_000;
+async function fueAntesDeArmar(casaId: number, hace: number | undefined): Promise<boolean> {
+  if (hace === undefined) return false;
+  const ultimo = await prisma.evento.findFirst({
+    where: { casaId, tipo: "ALARMA_ARMADA" },
+    orderBy: { fechaHora: "desc" },
+    select: { fechaHora: true },
+  });
+  return !!ultimo && Date.now() - hace * 1000 + MARGEN_ANTES_DE_ARMAR_MS < ultimo.fechaHora.getTime();
+}
+
+/**
  * Actualiza cómo está la puerta y, solo si la alarma estaba armada en ese momento, lo registra en la actividad.
  * Devuelve el evento registrado, o null si no se registró.
  */
 export async function procesarEventoPuerta(
   disp: Dispositivo,
-  e: { abierta: boolean; seq?: number; ts?: number },
+  e: { abierta: boolean; seq?: number; ts?: number; hace?: number },
 ): Promise<EventoDTO | null> {
   if (!disp.casaId) return null;
 
@@ -220,7 +239,7 @@ export async function procesarEventoPuerta(
   if (!casa) return null;
 
   // Lo que la placa guardó sin conexión puede llegar con la alarma ya cambiada: se mira cómo estaba cuando pasó
-  const armada = casa.alarmaArmada && !atrasado ? true : await estabaArmada(casa.id, fechaHora);
+  const armada = casa.alarmaArmada && !atrasado && !(await fueAntesDeArmar(casa.id, e.hace)) ? true : await estabaArmada(casa.id, fechaHora);
   if (!armada) {
     await emitirEstadoCasa(casa.id);
     return null;
@@ -276,92 +295,12 @@ function programarRetardo(casaId: number, evento: EventoDTO, segundos: number) {
   retardosPendientes.set(casaId, t);
 }
 
-function cancelarRetardo(casaId: number) {
+export function cancelarRetardo(casaId: number) {
   const t = retardosPendientes.get(casaId);
   if (t) {
     clearTimeout(t);
     retardosPendientes.delete(casaId);
   }
-}
-
-/** La base cancela una de dos transacciones que chocan (deadlock o conflicto, P2034): se reintenta. */
-async function conReintento<T>(fn: () => Promise<T>, intentos = 3): Promise<T> {
-  for (let i = 1; ; i++) {
-    try {
-      return await fn();
-    } catch (err) {
-      const choque = (err as { code?: string }).code === "P2034";
-      if (!choque || i >= intentos) throw err;
-      await new Promise((r) => setTimeout(r, 30 * i));
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Hibernación de las placas
-// ---------------------------------------------------------------------------
-/**
- * Con la alarma desarmada (o si el dispositivo quedó afuera del armado) la placa entra en ahorro de energía;
- * armada vuelve a modo normal. No se espera la respuesta: si la placa no está conectada, se le manda al conectarse.
- */
-export function enviarModoAhorro(disp: Pick<Dispositivo, "deviceId" | "excluidoAlarma">, alarmaArmada: boolean) {
-  const activo = !alarmaArmada || disp.excluidoAlarma;
-  void enviarComando(disp.deviceId, "ahorro", 5_000, { activo }).catch((err) =>
-    logger.warn({ err, deviceId: disp.deviceId }, "No se pudo mandar el modo ahorro"),
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Armar / desarmar
-// ---------------------------------------------------------------------------
-/**
- * Arma o desarma la casa. `excluir`: dispositivos que quedan afuera de este armado (armado parcial,
- * ej. una ventana abierta). Al desarmar se limpia: el próximo "armar todo" vuelve a incluirlos.
- */
-export async function cambiarAlarma(usuarioId: number, casaId: number, armada: boolean, excluir: number[] = []) {
-  const casa = await prisma.casa.findUniqueOrThrow({ where: { id: casaId }, include: { dispositivos: true } });
-  const fuera = armada ? [...new Set(excluir)] : [];
-  if (fuera.some((id) => !casa.dispositivos.some((d) => d.id === id))) {
-    throw new HttpError(400, "dispositivo_invalido", "Alguno de los dispositivos no es de esta casa");
-  }
-  if (fuera.length && fuera.length >= casa.dispositivos.length) {
-    throw new HttpError(400, "sin_dispositivos", "Dejá al menos un dispositivo en la alarma");
-  }
-  const antes = new Set(casa.dispositivos.filter((d) => d.excluidoAlarma).map((d) => d.id));
-  const cambiaronExcluidos = antes.size !== fuera.length || fuera.some((id) => !antes.has(id));
-
-  if (!armada) cancelarRetardo(casaId);
-  // Por id (bloquea solo esas filas): con "todos los de la casa" chocaba con los mensajes de las placas
-  const adentro = casa.dispositivos.map((d) => d.id).filter((id) => !fuera.includes(id));
-  await conReintento(() =>
-    prisma.$transaction([
-      prisma.dispositivo.updateMany({ where: { id: { in: adentro } }, data: { excluidoAlarma: false } }),
-      prisma.dispositivo.updateMany({ where: { id: { in: fuera } }, data: { excluidoAlarma: true } }),
-      prisma.casa.update({ where: { id: casaId }, data: { alarmaArmada: armada } }),
-    ]),
-  );
-  if (casa.alarmaArmada !== armada || (armada && cambiaronExcluidos)) {
-    const nombres = casa.dispositivos.filter((d) => fuera.includes(d.id)).map((d) => nombreDispositivo(d.nombre, d.deviceId));
-    await crearEvento({
-      tipo: armada ? "ALARMA_ARMADA" : "ALARMA_DESARMADA",
-      severidad: "INFO",
-      casaId,
-      usuarioId,
-      alarmaArmada: armada,
-      origen: "APP",
-      valor: nombres.length ? `Sin: ${nombres.join(", ")}` : null,
-    });
-  }
-  const estado = await estadoCasa(casaId);
-  if (estado) emitirCasa(casaId, "casa:estado", estado);
-  const actuales = await prisma.dispositivo.findMany({ where: { casaId }, select: { deviceId: true, excluidoAlarma: true } });
-  actuales.forEach((d) => enviarModoAhorro(d, armada));
-  // Solo importa lo que quedó adentro de la alarma
-  const abiertoAdentro = estado?.dispositivos.some((d) => d.puertaAbierta === true && !d.excluido);
-  return {
-    estado,
-    advertencia: armada && abiertoAdentro ? "puerta_abierta" : null,
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -404,8 +343,6 @@ export async function registrarConexion(disp: Dispositivo, online: boolean, moti
   if (!casa) return;
   // Un dispositivo que quedó afuera del armado no genera alerta si se desconecta
   const vigilado = casa.alarmaArmada && !disp.excluidoAlarma;
-  // Al conectarse, la placa se entera de si tiene que hibernar
-  if (online) enviarModoAhorro(disp, casa.alarmaArmada);
 
   const evento = await crearEvento({
     tipo: online ? "DISPOSITIVO_ONLINE" : "DISPOSITIVO_OFFLINE",

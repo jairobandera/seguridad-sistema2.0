@@ -106,6 +106,9 @@ model Casa {
   barrio                Barrio?   @relation(fields: [barrioId], references: [id], onDelete: SetNull)
   alarmaArmada          Boolean   @default(false)
   retardoEntradaSeg     Int       @default(0)
+  // "Armando…": desde cuándo se espera que confirmen los dispositivos (null = no se está armando) y quién la armó
+  armandoDesde          DateTime?
+  armandoPorId          Int?
   // Código que el dueño comparte para que se registren sus familiares (ej. F-4HT8WQ)
   codigoFamilia         String?   @unique
   activa                Boolean   @default(true)
@@ -165,6 +168,10 @@ model Dispositivo {
   puertaAbierta   Boolean?
   // Armado parcial: quedó afuera de la alarma en este armado (se limpia al desarmar)
   excluidoAlarma  Boolean   @default(false)
+  // Armado de este dispositivo: PENDIENTE (se espera que confirme), LISTO o FALLO (no respondió). null = desarmado
+  armado          String?
+  // Con la alarma desarmada la placa apaga el WiFi y se despierta sola cada minuto: no es "sin conexión"
+  durmiendo       Boolean   @default(false)
   secretEnc       String?   @db.Text
   mqttUsername    String?   @unique
   mqttPassHash    String?

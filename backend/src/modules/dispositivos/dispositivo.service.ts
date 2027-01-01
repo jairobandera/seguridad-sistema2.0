@@ -15,6 +15,7 @@ export function dispositivoPublico(d: Dispositivo) {
     nombre: d.nombre,
     casaId: d.casaId,
     online: d.online,
+    durmiendo: d.durmiendo,
     puertaAbierta: d.puertaAbierta,
     wifiSsid: d.wifiSsid,
     wifiRssi: d.wifiRssi,
@@ -145,6 +146,9 @@ export async function desvincular(disp: Dispositivo, fase: "desvinculada" | "res
       mqttPassHash: null,
       vinculadoEn: null,
       online: false,
+      durmiendo: false,
+      armado: null,
+      excluidoAlarma: false,
       puertaAbierta: null,
     },
   });

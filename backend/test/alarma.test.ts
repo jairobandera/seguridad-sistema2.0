@@ -5,10 +5,10 @@ import { enviarPush } from "../src/core/notificaciones/push";
 import { enviarSms } from "../src/core/notificaciones/sms";
 import {
   _reiniciarEstadoInterno,
-  cambiarAlarma,
   estadoCasa,
   revisarDesconectadas,
 } from "../src/modules/alarma/alarma.service";
+import { cambiarAlarma } from "../src/modules/alarma/armado.service";
 import { _colasVacias, _olvidarFotos, _procesarMensaje } from "../src/modules/dispositivos/dispositivo.mqtt";
 import { limpiarViejos } from "../src/modules/mantenimiento/mantenimiento";
 import { app, auth, crearBarrio, crearUsuario, escenario, limpiarBase, token, vincularPlaca } from "./ayudas";
@@ -24,6 +24,9 @@ vi.mock("../src/core/mqtt/broker", () => ({
   publicarComando: vi.fn(),
   estadoBroker: () => ({ activo: false, clientes: 0 }),
 }));
+
+// Las placas contestan enseguida (los armados que esperan se prueban en armado.test.ts)
+vi.mock("../src/core/mqtt/comandos", () => ({ enviarComando: vi.fn(async () => ({ ok: true, error: null })), resolverAck: vi.fn() }));
 
 const DEVICE = "A1B2C3D4E5F6";
 let e: Awaited<ReturnType<typeof escenario>>;
@@ -86,6 +89,7 @@ describe("puerta", () => {
 
   it("eventos viejos de la cola de la placa se registran sin disparar alarma", async () => {
     await cambiarAlarma(e.dueno.id, e.casa.id, true);
+    await prisma.evento.updateMany({ where: { tipo: "ALARMA_ARMADA" }, data: { fechaHora: new Date(Date.now() - 2 * 3_600_000) } });
     await puerta(true, { ts: ahora() - 3600 });
     const ev = await prisma.evento.findFirstOrThrow({ where: { tipo: "PUERTA_ABIERTA" } });
     expect(ev.severidad).toBe("INFO");

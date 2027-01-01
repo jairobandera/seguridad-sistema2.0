@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { Appbar, Button, Card, Chip, Divider, Snackbar, Text, useTheme } from "react-native-paper";
 import { router } from "expo-router";
+import * as Haptics from "expo-haptics";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { casas } from "@/api/endpoints";
 import { mensajeDeError } from "@/api/cliente";
@@ -13,6 +14,8 @@ import { EventoItem } from "@/components/EventoItem";
 import { Cargando, ErrorReintentar, Vacio } from "@/components/Estados";
 import { DispositivoFila, nombreDispositivo, resumenConexion, resumenPuertas } from "@/components/DispositivoFila";
 import { useArmadoParcial } from "@/components/ArmadoParcial";
+import { ArmadoFallido } from "@/components/ArmadoFallido";
+import { usePitidoArmando } from "@/hooks/usePitidoArmando";
 import { direccion } from "@/utils/formato";
 import { colores } from "@/tema";
 
@@ -28,20 +31,47 @@ export default function InicioCliente() {
     enabled: !!actual,
   });
 
+  // La casa que se empezó a armar desde ESTE celular (solo acá suena el pitido)
+  const [armandoCasa, setArmandoCasa] = useState<number | null>(null);
   const alarma = useMutation({
-    mutationFn: (p: { armar: boolean; excluir?: number[] }) => casas.alarma(actual!.id, p.armar, p.excluir),
-    onSuccess: (r) => {
+    mutationFn: (p: { armar: boolean; excluir?: number[]; reintentar?: boolean }) =>
+      p.reintentar ? casas.reintentarAlarma(actual!.id) : casas.alarma(actual!.id, p.armar, p.excluir),
+    onMutate: (p) => setArmandoCasa(p.armar ? actual!.id : null),
+    onSuccess: (r, p) => {
       qc.setQueryData<Casa[]>(["casas", "mias"], (l) =>
         l?.map((c) => (c.id === r.estado.casaId ? { ...c, alarmaArmada: r.estado.alarmaArmada, estado: r.estado } : c)),
       );
       qc.invalidateQueries({ queryKey: ["eventos", actual?.id] });
-      if (r.advertencia === "puerta_abierta") setAviso("Ojo: la alarma quedó armada pero hay algo abierto.");
-      else setAviso(!r.estado.alarmaArmada ? "Alarma desarmada" : r.estado.armadoParcial ? "Alarma armada (parcial)" : "Alarma armada");
+      // Al armar, el aviso sale cuando termina (ver abajo)
+      if (!p.armar) setAviso("Alarma desarmada");
     },
-    onError: (e) => setAviso(mensajeDeError(e)),
+    onError: (e) => {
+      setArmandoCasa(null);
+      setAviso(mensajeDeError(e));
+    },
   });
 
   const dispositivos = actual?.estado?.dispositivos ?? [];
+  const enviandoArmar = alarma.isPending && alarma.variables.armar;
+  const armando = enviandoArmar || actual?.estado?.armando === true;
+  usePitidoArmando(armando && armandoCasa !== null && armandoCasa === actual?.id);
+
+  // Terminó de armarse lo que se empezó desde acá: se avisa cómo quedó (si algo falló, lo dice el cartel)
+  const estabaArmando = useRef(false);
+  useEffect(() => {
+    const termino = estabaArmando.current && !armando;
+    estabaArmando.current = armando;
+    const estado = actual?.estado;
+    if (!termino || armandoCasa !== actual?.id || !estado) return;
+    // Después de dibujar (un efecto no puede cambiar el estado directamente)
+    setTimeout(() => {
+      setArmandoCasa(null);
+      if (!estado.alarmaArmada || estado.dispositivos.some((d) => d.armado === "FALLO")) return;
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+      if (estado.dispositivos.some((d) => d.puertaAbierta && !d.excluido)) setAviso("Ojo: la alarma quedó armada pero hay algo abierto.");
+      else setAviso(estado.armadoParcial ? "Alarma armada (parcial)" : "Alarma armada");
+    }, 0);
+  }, [armando, armandoCasa, actual]);
   const parcial = useArmadoParcial(actual?.id ?? 0, dispositivos, (excluir) => alarma.mutate({ armar: true, excluir }));
 
   if (isLoading) return <Cargando />;
@@ -59,6 +89,7 @@ export default function InicioCliente() {
 
   const esDueno = actual.rolCasa === "DUENO";
   const afuera = dispositivos.filter((d) => d.excluido);
+  const faltan = dispositivos.filter((d) => d.armado === "PENDIENTE");
   const puertas = resumenPuertas(dispositivos);
   const conexion = resumenConexion(dispositivos);
   const agregar = () => router.push({ pathname: "/cliente/asistente", params: { casaId: actual.id, modo: "nueva" } });
@@ -86,21 +117,38 @@ export default function InicioCliente() {
           <Card.Content style={{ alignItems: "center", paddingVertical: 24 }}>
             <BotonAlarma
               armada={actual.alarmaArmada}
+              armando={armando}
               cargando={alarma.isPending}
               alCambiar={(armar) => (armar ? parcial.armarTodo() : alarma.mutate({ armar: false }))}
             />
-            {afuera.length ? (
+            {armando ? (
               <Text variant="bodyMedium" style={{ marginTop: 8, color: colores.aviso, textAlign: "center" }}>
-                Armada parcial · afuera: {afuera.map(nombreDispositivo).join(", ")}
+                {faltan.length ? `Falta: ${faltan.map(nombreDispositivo).join(", ")}. ` : ""}
+                {actual.alarmaArmada ? "Lo demás ya está armado." : "Puede tardar 1 minuto. Podés salir, todavía no suena."}
               </Text>
             ) : null}
-            {!actual.alarmaArmada && dispositivos.length > 1 ? (
+            {afuera.length ? (
+              <Text variant="bodyMedium" style={{ marginTop: 8, color: colores.aviso, textAlign: "center" }}>
+                {actual.alarmaArmada ? "Armada parcial" : "Parcial"} · afuera: {afuera.map(nombreDispositivo).join(", ")}
+              </Text>
+            ) : null}
+            {!actual.alarmaArmada && !armando && dispositivos.length > 1 ? (
               <Button icon="checkbox-multiple-marked-outline" style={{ marginTop: 8 }} onPress={parcial.pedirParcial} disabled={alarma.isPending}>
                 Armar parcial
               </Button>
             ) : null}
           </Card.Content>
         </Card>
+
+        <ArmadoFallido
+          key={actual.id}
+          dispositivos={dispositivos}
+          armada={actual.alarmaArmada}
+          armando={armando}
+          alReintentar={() => alarma.mutate({ armar: true, reintentar: true })}
+          alDejarAfuera={(ids) => alarma.mutate({ armar: true, excluir: ids })}
+          alCancelar={() => alarma.mutate({ armar: false })}
+        />
 
         {dispositivos.length > 0 ? (
           <>

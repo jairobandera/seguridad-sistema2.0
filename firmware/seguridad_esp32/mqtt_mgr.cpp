@@ -38,6 +38,7 @@ void alEvento(void*, esp_event_base_t, int32_t id, void* datos) {
       mqttmgr::Comando c = {};
       strlcpy(c.id, doc["id"] | "", sizeof(c.id));
       strlcpy(c.cmd, doc["cmd"] | "", sizeof(c.cmd));
+      c.dormir = doc["dormir"] | 0;
       c.activo = doc["activo"].is<bool>() ? (doc["activo"].as<bool>() ? 1 : 0) : -1;
       xQueueSend(colaComandos, &c, 0);
       break;
@@ -112,6 +113,21 @@ void detener() {
   rechazos_ = 0;
 }
 
+void dormir() {
+  if (!cliente) return;
+  conectado_ = false;  // lo cortamos nosotros: no cuenta como corte
+  recienConectado_ = false;
+  esp_mqtt_client_stop(cliente);  // manda el DISCONNECT: el servidor no dispara la "última voluntad"
+}
+
+void despertar() {
+  if (cliente) esp_mqtt_client_start(cliente);
+}
+
+void reconectar() {
+  if (cliente && !conectado_) esp_mqtt_client_reconnect(cliente);
+}
+
 bool conectado() { return cliente && conectado_; }
 
 bool recienConectado() {
@@ -147,6 +163,8 @@ int publicarEstado(bool puertaAbierta, const String& ssid, int rssi, const Strin
     if (diag->cortesMqtt) d["cm"] = diag->cortesMqtt;
     if (diag->reinicio) d["rr"] = diag->reinicio;
     d["up"] = diag->prendidaSeg;
+    if (diag->wifiReiniciado) d["wr"] = diag->wifiReiniciado;
+    if (diag->antena[0]) d["ant"] = diag->antena;
     d["ps"] = diag->ahorroWifi;
   }
   return publicar(topicEstado_, doc, 1, true);
@@ -157,11 +175,25 @@ int publicarEvento(const EventoPuerta& e) {
   doc["seq"] = e.seq;
   doc["tipo"] = e.abierta ? "PUERTA_ABIERTA" : "PUERTA_CERRADA";
   doc["ts"] = e.ts;
+  // Hace cuánto pasó, con el mismo reloj que la marcó: el servidor no depende de que la placa tenga bien la hora
+  time_t ahora = time(nullptr);
+  if (e.ts && ahora >= static_cast<time_t>(e.ts) && ahora - static_cast<time_t>(e.ts) < 86400) {
+    doc["hace"] = static_cast<uint32_t>(ahora - static_cast<time_t>(e.ts));
+  }
   return publicar(base_ + "/event", doc, 1, false);
 }
 
-int publicarTelemetria(int rssi, const bateria::Lectura& bat) {
+int publicarDormir(uint16_t seg) {
+  if (!cliente) return -1;
+  char json[48];
+  int n = snprintf(json, sizeof(json), "{\"online\":true,\"duerme\":%u}", seg);
+  // Directo y sin guardar: si no llega, que no se mande más tarde, ya despierta
+  return esp_mqtt_client_publish(cliente, topicEstado_.c_str(), json, n, 0, false);
+}
+
+int publicarTelemetria(int rssi, const bateria::Lectura& bat, bool pideModo) {
   JsonDocument doc;
+  if (pideModo) doc["pide"] = true;
   if (rssi < 0) doc["rssi"] = rssi;
   doc["uptime"] = millis() / 1000;
   doc["heap"] = ESP.getFreeHeap();

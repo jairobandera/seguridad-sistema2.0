@@ -8,6 +8,7 @@ import { descifrar, tokenConfigPlaca } from "../../core/cripto";
 import { autenticar, usuarioDe } from "../../core/auth/middleware";
 import { verificarAccesoDispositivo } from "../../core/auth/acceso";
 import { enviarComando } from "../../core/mqtt/comandos";
+import { mandarAlDespertar } from "../../core/mqtt/alDespertar";
 import { desvincular, dispositivoPublico, provisionar } from "./dispositivo.service";
 import { esquemaNombreDispositivo } from "../casas/casas.routes";
 import { prisma } from "../../core/prisma";
@@ -66,6 +67,13 @@ dispositivosRouter.post("/:id/token-config", async (req, res) => {
 dispositivosRouter.post("/:id/modo-config", async (req, res) => {
   const disp = await verificarAccesoDispositivo(usuarioDe(req), leerId(req.params.id), { gestion: true });
   const r = await enviarComando(disp.deviceId, "open_ble");
+  if (!r && disp.durmiendo) {
+    mandarAlDespertar(disp.deviceId, "open_ble");
+    return res.status(202).json({
+      ok: false,
+      mensaje: "El dispositivo está durmiendo para ahorrar batería. En menos de un minuto se despierta y abre el Bluetooth solo. Si no querés esperar, mantené apretado su botón 5 segundos.",
+    });
+  }
   if (!r?.ok) {
     return res.status(202).json({
       ok: false,
@@ -79,6 +87,10 @@ dispositivosRouter.post("/:id/modo-config", async (req, res) => {
 dispositivosRouter.post("/:id/reiniciar", async (req, res) => {
   const disp = await verificarAccesoDispositivo(usuarioDe(req), leerId(req.params.id), { gestion: true });
   const r = await enviarComando(disp.deviceId, "reboot");
+  if (!r && disp.durmiendo) {
+    mandarAlDespertar(disp.deviceId, "reboot");
+    return res.status(202).json({ ok: false, mensaje: "El dispositivo está durmiendo para ahorrar batería. Se reinicia solo cuando se despierte, en menos de un minuto." });
+  }
   if (!r?.ok) {
     return res.status(202).json({
       ok: false,
@@ -92,6 +104,10 @@ dispositivosRouter.post("/:id/reiniciar", async (req, res) => {
 dispositivosRouter.post("/:id/reset", async (req, res) => {
   const disp = await verificarAccesoDispositivo(usuarioDe(req), leerId(req.params.id), { gestion: true });
   const r = await enviarComando(disp.deviceId, "factory_reset");
+  if (!r && disp.durmiendo) {
+    mandarAlDespertar(disp.deviceId, "factory_reset", () => desvincular(disp, "reset"));
+    return res.status(202).json({ ok: false, mensaje: "El dispositivo está durmiendo para ahorrar batería. Se restablece solo cuando se despierte, en menos de un minuto." });
+  }
   if (!r?.ok) {
     return res.status(202).json({
       ok: false,

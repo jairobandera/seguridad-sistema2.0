@@ -8,7 +8,8 @@ import { WebSocket, WebSocketServer } from "ws";
 import { cerrarBroker, crearBroker, streamMqttWs } from "../src/core/mqtt/broker";
 import { enviarComando } from "../src/core/mqtt/comandos";
 import { detenerManejadoresMqtt, iniciarManejadoresMqtt } from "../src/modules/dispositivos/dispositivo.mqtt";
-import { cambiarAlarma, estadoCasa } from "../src/modules/alarma/alarma.service";
+import { estadoCasa } from "../src/modules/alarma/alarma.service";
+import { cambiarAlarma } from "../src/modules/alarma/armado.service";
 import { escenario, limpiarBase, vincularPlaca } from "./ayudas";
 
 vi.mock("../src/core/notificaciones/push", () => ({ enviarPush: vi.fn(async () => 1), esTokenPushValido: () => true }));
@@ -198,7 +199,8 @@ describe("hibernación (modo ahorro)", () => {
     const recibidos: { cmd: string; activo?: boolean }[] = [];
     c.on("message", (_t, p) => recibidos.push(JSON.parse(p.toString())));
 
-    // Al conectarse llega el modo actual (desarmada = ahorro): se espera y se descarta
+    c.publish(`dev/${DEVICE}/state`, JSON.stringify({ online: true, puerta: "cerrada" }), { qos: 1 });
+    // Con el primer estado llega el modo actual (desarmada = ahorro): se espera y se descarta
     await esperar(async () => recibidos.some((m) => m.cmd === "ahorro"));
     const desde = recibidos.length;
     const ahorro = () => recibidos.slice(desde).filter((m) => m.cmd === "ahorro");

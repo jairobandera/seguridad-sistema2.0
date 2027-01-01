@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 #include <esp_http_client.h>
 #include <esp_crt_bundle.h>
+#include <esp_wifi.h>
 #include "config.h"
 
 namespace {
@@ -16,6 +17,13 @@ volatile uint8_t motivoCorte_ = 0;   // motivo del último (código WIFI_REASON_
 unsigned long caidoDesde_ = 0;
 unsigned long ultimoReintento_ = 0;
 bool hayRed_ = false;
+
+// Red configurada y la última antena que funcionó (una red puede tener varias: router y repetidores)
+String ssid_, pass_;
+uint8_t antena_[6] = {0};
+int canal_ = 0;  // 0 = no se sabe
+bool apagada_ = false;          // radio apagada para dormir
+unsigned long rapidaDesde_ = 0; // conectando directo a la última antena (0 = no)
 
 bool probando_ = false;
 unsigned long pruebaDesde_ = 0;
@@ -59,10 +67,14 @@ void aplicarPotencia() {
 }
 
 void comenzar(const String& ssid, const String& pass) {
+  rapidaDesde_ = 0;
   WiFi.disconnect(false, true);
   delay(100);
   conectado_ = false;
   fallosClave_ = fallosSinRed_ = 0;
+  // Mira todos los canales y elige la antena más fuerte. De fábrica el ESP32 se conecta a la primera que
+  // encuentra, aunque sea un repetidor lejano.
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.begin(ssid.c_str(), pass.c_str());
   aplicarPotencia();
 }
@@ -82,6 +94,8 @@ void iniciar() {
 void conectar(const String& ssid, const String& pass) {
   hayRed_ = ssid.length() > 0;
   probando_ = false;
+  ssid_ = ssid;
+  pass_ = pass;
   if (!hayRed_) return;
   caidoDesde_ = millis();
   ultimoReintento_ = millis();
@@ -91,12 +105,26 @@ void conectar(const String& ssid, const String& pass) {
 }
 
 void actualizar() {
+  if (apagada_) return;
   if (conectado_) {
+    if (!canal_ || caidoDesde_) {
+      // Recién conectada: se recuerda la antena para volver rápido al despertarse
+      if (WiFi.BSSID(antena_)) canal_ = WiFi.channel();
+    }
     caidoDesde_ = 0;
+    rapidaDesde_ = 0;
     return;
   }
   if (!hayRed_ || probando_) return;
   if (!caidoDesde_) caidoDesde_ = millis();
+  if (rapidaDesde_) {
+    if (millis() - rapidaDesde_ < ANTENA_RAPIDA_MS) return;
+    // La antena de siempre no contesta: a buscar cualquiera
+    canal_ = 0;
+    ultimoReintento_ = millis();
+    comenzar(ssid_, pass_);
+    return;
+  }
   // Respaldo de la reconexión automática del ESP32
   if (millis() - ultimoReintento_ > 30000UL) {
     ultimoReintento_ = millis();
@@ -109,7 +137,49 @@ bool conectado() { return conectado_ && WiFi.status() == WL_CONNECTED; }
 uint32_t cortes() { return cortes_; }
 uint8_t motivoUltimoCorte() { return motivoCorte_; }
 
+void reiniciar() {
+  if (!hayRed_ || probando_ || apagada_) return;
+  conectado_ = false;  // lo cortamos nosotros: no cuenta como corte del WiFi
+  canal_ = 0;
+  caidoDesde_ = ultimoReintento_ = millis();
+  comenzar(ssid_, pass_);
+}
+
+String antena() {
+  if (!canal_) return String("");
+  char buf[16];
+  snprintf(buf, sizeof(buf), "%02X%02X%02X/%d", antena_[3], antena_[4], antena_[5], canal_);
+  return String(buf);
+}
+
+void apagar() {
+  conectado_ = false;
+  apagada_ = true;
+  rapidaDesde_ = 0;
+  // Con el ESP-IDF directo: WiFi.mode(WIFI_OFF) desarma y vuelve a armar todo, y esto se hace cada minuto
+  esp_wifi_disconnect();
+  esp_wifi_stop();
+}
+
+void encender(bool buscar) {
+  esp_wifi_start();
+  apagada_ = false;
+  conectado_ = false;
+  caidoDesde_ = ultimoReintento_ = millis();
+  if (!hayRed_) return;
+  if (buscar || !canal_) {
+    comenzar(ssid_, pass_);
+    return;
+  }
+  rapidaDesde_ = millis() ? millis() : 1;
+  fallosClave_ = fallosSinRed_ = 0;
+  WiFi.setScanMethod(WIFI_FAST_SCAN);
+  WiFi.begin(ssid_.c_str(), pass_.c_str(), canal_, antena_);
+  aplicarPotencia();
+}
+
 unsigned long caidoHace() {
+  if (apagada_) return 0;
   if (conectado() || !hayRed_ || !caidoDesde_) return 0;
   return millis() - caidoDesde_;
 }

@@ -4,7 +4,7 @@
 // Protocolo: docs/protocolo.md
 // =====================================================================
 
-#define FW_VERSION "2.2.2"
+#define FW_VERSION "2.3.0"
 
 // ---------------------------------------------------------------------
 // Pines y ajustes de cada placa. Un solo firmware para las dos: se elige solo según la placa
@@ -139,6 +139,28 @@
 // cantidad de veces en esta ventana, la placa pasa sola al ahorro normal del WiFi hasta que se reinicie.
 #define AHORRO_CORTES_MAX 2
 #define AHORRO_CORTES_VENTANA_MS (60UL * 60UL * 1000UL)
+
+// Dormir con la alarma desarmada (ver sueno.h y README): apaga el WiFi y el procesador, y se despierta con la puerta,
+// con BOOT o sola cada tanto para preguntarle al servidor si la armaron. Cada cuánto lo decide el servidor (60 s) y
+// solo duerme si él se lo permite. Con 0 esta placa no duerme nunca (gasta como antes).
+#define DORMIR_DESARMADA 1
+#define DORMIR_TRAS_PRENDER_MS (2UL * 60UL * 1000UL)  // recién prendida se queda despierta este rato
+#define DORMIR_TRAS_BOTON_MS (5UL * 60UL * 1000UL)    // y también si tocan BOOT (para subirle un programa)
+#define DORMIR_DESPEDIDA_MS 300UL                     // margen para que salga el último mensaje
+#define DORMIR_SIN_CONEXION_MS 20000UL    // se despertó y no logra conectarse en este tiempo: vuelve a dormir
+#define DORMIR_SIN_CONEXION_PUERTA_MS 60000UL  // ...pero si tiene una apertura para avisar insiste más
+#define DORMIR_FALLOS_LARGO 10            // tantas veces seguidas sin conexión: duerme más para no gastar la pila
+#define DORMIR_LARGO_SEG 180
+#define DORMIR_CADA_SEG 60                // sin conexión usa este (con conexión, el que manda el servidor)
+#define SUENO_TRAMO_MS 10000UL            // duerme de a tramos (mide la batería entre uno y otro)
+#define DORMIR_BUSCAR_ANTENA_CADA 30      // cada tantos despertares busca de nuevo cuál es la mejor antena
+#define ANTENA_RAPIDA_MS 4000UL           // si la antena de siempre no contesta en este tiempo, busca todas
+#define DORMIR_ABRE_BLE_CADA_MS (6UL * 60UL * 60UL * 1000UL)  // sin WiFi hace rato: el Bluetooth se abre cada 6 h
+
+// El WiFi figura conectado pero no se llega al servidor (típico de un repetidor sin internet o un router que "se
+// olvidó" de la placa): a este tiempo se reinicia el WiFi. Si no alcanza, se reintenta cada vez más espaciado.
+#define SIN_SERVIDOR_REINICIA_WIFI_MS 60000UL
+#define SIN_SERVIDOR_MAX_MS 300000UL
 
 #define COLA_MAX_EVENTOS 32
 #define ZONA_HORARIA "<-03>3"                       // Argentina / Uruguay (UTC-3)

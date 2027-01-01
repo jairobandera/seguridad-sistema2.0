@@ -50,6 +50,10 @@ export interface DispositivoCasa {
   cargando?: boolean;
   /** Armado parcial: quedó afuera de la alarma (no la dispara) */
   excluido: boolean;
+  /** Armado de este dispositivo: se espera que conteste, ya está armado o no respondió. null = desarmado */
+  armado?: "PENDIENTE" | "LISTO" | "FALLO" | null;
+  /** Duerme para ahorrar batería (con la alarma desarmada). Se despierta con la puerta y solo cada minuto */
+  durmiendo?: boolean;
   firmwareVersion: string | null;
   ultimaConexion: string | null;
 }
@@ -57,6 +61,8 @@ export interface DispositivoCasa {
 export interface EstadoCasa {
   casaId: number;
   alarmaArmada: boolean;
+  /** Se está armando: se espera que contesten los dispositivos (si todavía no está armada, nada suena) */
+  armando?: boolean;
   /** Alguno abierto */
   puertaAbierta: boolean;
   /** Todos conectados */

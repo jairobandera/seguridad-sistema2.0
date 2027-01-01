@@ -38,6 +38,7 @@ unsigned long ultimoGuardado_ = 0;
 unsigned long marcaDeTiempo(unsigned long t) { return t ? t : 1; }
 unsigned long reajusteEn_ = 0;       // tras desenchufar: cuándo tomar el % real (0 = nada pendiente)
 unsigned long ultimaMedicion_ = 0;
+bateria::Lectura ultima_;
 
 // Tensión de las últimas mediciones: al enchufar el cargador sube de golpe
 const int RECIENTES = 3;
@@ -233,6 +234,7 @@ Lectura medir() {
   if (!hayBateria) {
     olvidarBateria();
     r.mv = mv;
+    ultima_ = r;
     return r;
   }
 
@@ -327,7 +329,10 @@ Lectura medir() {
   guardarPct(ahora);
   r.pct = pctReportado_;
   r.cargando = cargando_;
+  ultima_ = r;
   return r;
 }
+
+Lectura ultima() { return ultima_; }
 
 }  // namespace bateria

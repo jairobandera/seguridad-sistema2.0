@@ -84,6 +84,9 @@ export const casas = {
   /** `excluir`: dispositivos que quedan afuera de este armado (armado parcial) */
   alarma: (id: number, armada: boolean, excluir: number[] = []) =>
     api<{ estado: EstadoCasa; advertencia: string | null }>(`/api/casas/${id}/alarma`, { metodo: "PUT", cuerpo: { armada, excluir } }),
+  /** Vuelve a intentar armar solo los dispositivos que no respondieron */
+  reintentarAlarma: (id: number) =>
+    api<{ estado: EstadoCasa; advertencia: string | null }>(`/api/casas/${id}/alarma/reintentar`, { metodo: "POST" }),
   eventos: (id: number, cursor?: number, limit = 25) => api<Pagina<Evento>>(`/api/casas/${id}/eventos${qs({ cursor, limit })}`),
   miembros: (id: number) => api<Miembro[]>(`/api/casas/${id}/miembros`),
   agregarMiembro: (id: number, email: string) => api<Miembro>(`/api/casas/${id}/miembros`, { metodo: "POST", cuerpo: { email } }),

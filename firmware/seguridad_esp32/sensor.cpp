@@ -33,5 +33,7 @@ bool actualizar() {
   return false;
 }
 
+bool cambiando() { return lecturaPrevia != estable || leerAbierta() != estable; }
+
 bool puertaAbierta() { return estable; }
 }  // namespace sensor

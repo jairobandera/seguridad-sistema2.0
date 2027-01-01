@@ -7,16 +7,24 @@ import { colores } from "@/tema";
 /** Nombre del dispositivo o uno genérico si todavía no tiene. */
 export const nombreDispositivo = (d: Pick<DispositivoCasa, "nombre">) => d.nombre?.trim() || "Dispositivo";
 
+/** Cómo está el dispositivo, en pocas palabras. */
+export function textoConexion(d: DispositivoCasa): string {
+  if (d.armado === "FALLO") return "No se armó";
+  if (d.armado === "PENDIENTE") return "Armando…";
+  if (!d.online) return "Sin conexión";
+  return d.durmiendo ? "Durmiendo" : "Conectado";
+}
+
 /** Una fila por dispositivo: nombre, puerta/ventana, conexión y batería. */
 export function DispositivoFila({ d, alTocar }: { d: DispositivoCasa; alTocar?: () => void }) {
   const abierta = d.puertaAbierta === true;
   return (
     <List.Item
       title={nombreDispositivo(d)}
-      description={`${d.puertaAbierta == null ? "Sin datos" : abierta ? "Abierta" : "Cerrada"} · ${d.online ? "Conectado" : "Sin conexión"}${d.excluido ? " · Fuera de la alarma" : ""}`}
+      description={`${d.puertaAbierta == null ? "Sin datos" : abierta ? "Abierta" : "Cerrada"} · ${textoConexion(d)}${d.excluido ? " · Fuera de la alarma" : ""}`}
       onPress={alTocar}
       left={(p) => (
-        <List.Icon {...p} icon={abierta ? "door-open" : "door-closed"} color={!d.online ? colores.peligro : abierta ? colores.aviso : colores.ok} />
+        <List.Icon {...p} icon={abierta ? "door-open" : "door-closed"} color={!d.online || d.armado === "FALLO" ? colores.peligro : abierta ? colores.aviso : colores.ok} />
       )}
       right={() => (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -28,7 +36,7 @@ export function DispositivoFila({ d, alTocar }: { d: DispositivoCasa; alTocar?: 
           ) : d.online ? (
             <Icon source="power-plug" size={20} color={colores.ok} />
           ) : null}
-          <Icon source={d.online ? `wifi-strength-${barrasSenal(d.rssi)}` : "wifi-off"} size={20} color={d.online ? colores.ok : colores.peligro} />
+          <Icon source={d.online && d.durmiendo ? "sleep" : d.online ? `wifi-strength-${barrasSenal(d.rssi)}` : "wifi-off"} size={20} color={d.online ? colores.ok : colores.peligro} />
         </View>
       )}
     />

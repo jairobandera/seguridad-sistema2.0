@@ -15,7 +15,7 @@ La placa **solo anuncia BLE en modo configuración**:
 - placa sin WiFi configurado (primer uso o luego de un reset),
 - botón BOOT apretado 5 s (abre la ventana 10 min),
 - comando MQTT `open_ble` (lo manda el backend cuando el dueño toca "Cambiar WiFi"),
-- WiFi caído más de 5 min seguidos (cambio de router).
+- WiFi caído más de 20 min seguidos (cambio de router).
 
 Nombre anunciado: `HUB-XXXX` (últimos 4 caracteres del `deviceId`).
 
@@ -107,15 +107,16 @@ solo a `dev/{deviceId}/cmd`.
 |---|---|---|---|---|
 | `dev/{id}/state` | placa → | 1 | sí | `{"online":true,"puerta":"abierta"\|"cerrada","fw":"2.0.0","ssid":"…","rssi":-60,"ip":"…","bat":85,"mv":4010,"carga":false,"diag":{…}}` |
 | `dev/{id}/state` (LWT) | broker → | 1 | sí | `{"online":false}` |
-| `dev/{id}/event` | placa → | 1 | no | `{"seq":12,"tipo":"PUERTA_ABIERTA"\|"PUERTA_CERRADA","ts":1730000000}` |
+| `dev/{id}/event` | placa → | 1 | no | `{"seq":12,"tipo":"PUERTA_ABIERTA"\|"PUERTA_CERRADA","ts":1730000000,"hace":2}` |
 | `dev/{id}/telemetry` | placa → | 0 | no | `{"rssi":-61,"uptime":3600,"heap":120000,"bat":85,"mv":4010,"carga":false}` cada 60 s. `carga`: el cargador de la pila está enchufado (mientras tanto `bat` sube de a poco, como en un celular) |
 | `dev/{id}/log` | placa → | 0 | no | Texto plano (no JSON): lo que imprime la placa, solo con el monitor activo. Trozos de hasta 900 bytes cada ~500 ms |
-| `dev/{id}/cmd` | backend → | 1 | no | `{"id":"<uuid>","cmd":"factory_reset"\|"open_ble"\|"reboot"\|"ping"}` · `{"id","cmd":"ahorro","activo":bool}` |
+| `dev/{id}/cmd` | backend → | 1 | no | `{"id":"<uuid>","cmd":"factory_reset"\|"open_ble"\|"reboot"\|"ping"}` · `{"id","cmd":"ahorro","activo":bool,"dormir":60}` |
 | `dev/{id}/ack` | placa → | 1 | no | `{"id":"<uuid>","ok":true,"error":null}` |
 
 - `seq` empieza en 1 luego de cada vinculación y sube de a 1. La placa lo guarda en flash y guarda en
   cola (hasta 32) los eventos que no pudo enviar. El backend descarta `seq <= ultimoSeq` (duplicados).
 - `ts = 0` significa "la placa todavía no tiene hora": el backend usa la hora de recepción.
+- `hace` (firmware 2.3+): segundos desde que pasó, con el reloj de la placa. Si fue antes de armar, no dispara la alarma.
 - `state` se publica al conectar, cuando cambia la puerta y cuando cambia el WiFi.
 - El backend toma el `deviceId` **solo del topic**, nunca del payload.
 - Offline: por LWT o desconexión, con 30 s de gracia (evita falsas alarmas por cortes breves);
@@ -125,9 +126,10 @@ solo a `dev/{deviceId}/cmd`.
   sigue desconectada 5 min (solo la familia). Mientras siga así se recuerda cada 6 h (cada 24 h pasados 2 días)
   y al volver se avisa "conectado de nuevo" (push `tipo: "ONLINE"`) solo si se había avisado la desconexión.
 - `diag` (firmware 2.2+, opcional, en el `state` al conectar): qué pasó desde el último reporte.
-  `{"wifi":200,"cw":2,"cm":3,"rr":"watchdog","up":600,"ps":"min"}` = motivo del último corte de WiFi
+  `{"wifi":200,"cw":2,"cm":3,"rr":"watchdog","up":600,"ps":"min","wr":1,"ant":"A1B2C3/6"}` = motivo del último corte de WiFi
   (código del ESP32), cortes de WiFi, cortes de la conexión con el servidor, motivo del último reinicio (solo
-  recién prendida), segundos prendida y ahorro del WiFi aplicado (`max`/`min`). Se guarda en el `valor` del
+  recién prendida), segundos prendida y ahorro del WiFi aplicado (`max`/`min`), veces
+  que reinició el WiFi por no llegar al servidor y antena a la que se conectó (2.3+). Se guarda en el `valor` del
   evento `DISPOSITIVO_ONLINE`.
 - La telemetría (cada 60 s) se escribe en la base solo si cambió el %, el cargador o la señal (±10 dBm), o cada
   10 min. Cada 10 min (y al enchufar/desenchufar el cargador) se guarda una lectura en `LecturaBateria` (30 días).
@@ -148,6 +150,15 @@ solo a `dev/{deviceId}/cmd`.
   `activo: true` con la alarma desarmada o si el dispositivo quedó afuera del armado parcial → CPU a 80 MHz, WiFi en
   ahorro máximo y LED de "OK" apagado; `false` → modo normal. El sensor, el MQTT y la batería siguen funcionando igual.
   Con el Bluetooth abierto (configuración) la placa queda en modo normal.
+- **Dormir** (firmware 2.3+): con `activo: true` viene `dormir: 60`, el permiso para dormir esos segundos con el WiFi
+  apagado. Vale solo para esa conexión: en cada una, tras el primer `state`, el backend vuelve a mandar `ahorro`. Antes de
+  dormir la placa publica `state {"online":true,"duerme":60}` (QoS 0) y se desconecta; el backend la deja `online` con
+  `durmiendo: true` y la da por desconectada si falta 210 s. Si no recibió el modo, lo pide con `"pide":true` en la telemetría.
+  Los comandos para una placa dormida (`open_ble`, `reboot`, `factory_reset`) se guardan y se mandan al despertarse.
+- **Armar**: `PUT /api/casas/:id/alarma` deja la casa `armando` y a cada dispositivo `armado: "PENDIENTE"` hasta que contesta
+  `ahorro activo:false` (`"LISTO"`). Con todos listos pasa a `alarmaArmada: true`; antes no suena nada. Al que no contesta en
+  130 s le queda `"FALLO"` y se avisa (push `tipo: "ARMADO"`): la casa se arma con los demás, o no se arma si no contestó
+  ninguno. `POST /api/casas/:id/alarma/reintentar` prueba solo con los que fallaron. Si uno aparece después, se arma solo.
 
 ---
 
@@ -172,6 +183,7 @@ y su barrio está activo con `tieneGuardia`. Sin guardia, la alarma avisa al due
 type EstadoCasa = {
   casaId: number;
   alarmaArmada: boolean;
+  armando: boolean;             // esperando que confirmen los dispositivos
   puertaAbierta: boolean;       // alguno abierto
   online: boolean;              // todos conectados (y al menos uno)
   dispositivosOffline: number;
@@ -181,6 +193,7 @@ type EstadoCasa = {
     id: number; deviceId: string; nombre: string | null;   // "Puerta principal", "Ventana cocina"
     online: boolean; puertaAbierta: boolean | null;
     rssi: number | null; ssid: string | null; bateria: number | null;  // bateria 0–100
+    armado: 'PENDIENTE' | 'LISTO' | 'FALLO' | null; durmiendo: boolean;
     excluido: boolean;          // armado parcial: no dispara la alarma ni alerta si se desconecta
     firmwareVersion: string | null; ultimaConexion: string | null;
   }[];

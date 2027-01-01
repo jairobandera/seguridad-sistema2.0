@@ -169,9 +169,11 @@ export default function Dispositivos() {
                 </Text>
               </View>
               <Text variant="bodyMedium" style={{ marginTop: 4, color: tema.colors.onSurfaceVariant }}>
-                {d.online
+                {d.online && d.durmiendo
+                  ? "Durmiendo para ahorrar batería. Se despierta al instante si se abre, y solo cada minuto."
+                  : d.online
                   ? "Conectado"
-                  : "Sin conexión. Revisá que esté enchufado o con batería cargada. Si se cortó internet, vuelve solo. Si cambiaste el WiFi o su clave, tocá “Cambiar WiFi” estando cerca: a los 5 minutos sin WiFi el dispositivo abre su Bluetooth solo."}
+                  : "Sin conexión. Revisá que esté enchufado o con batería cargada. Si se cortó internet, vuelve solo. Si cambiaste el WiFi o su clave, tocá “Cambiar WiFi” estando cerca: a los 20 minutos sin WiFi el dispositivo abre su Bluetooth solo."}
               </Text>
             </Card.Content>
             <List.Item

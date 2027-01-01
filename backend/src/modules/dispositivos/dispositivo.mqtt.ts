@@ -5,6 +5,8 @@ import { logger } from "../../core/logger";
 import { prisma } from "../../core/prisma";
 import { alCambiarConexion, alRecibirMensaje, placaConectada, TipoMensaje } from "../../core/mqtt/broker";
 import { resolverAck } from "../../core/mqtt/comandos";
+import { despertoPlaca } from "../../core/mqtt/alDespertar";
+import { detenerArmados, DORMIR_SEG, mandarModo, reanudarArmados } from "../alarma/armado.service";
 import {
   emitirEstadoCasa,
   procesarEventoPuerta,
@@ -12,6 +14,7 @@ import {
   revisarBateria,
   revisarDesconectadas,
 } from "../alarma/alarma.service";
+import { dormidas } from "./dormidas";
 import { reenviarLog } from "./monitor";
 
 const esquemaState = z.object({
@@ -24,6 +27,8 @@ const esquemaState = z.object({
   bat: z.number().int().min(0).max(100).optional(),
   mv: z.number().int().min(0).max(6000).optional(),
   carga: z.boolean().optional(),
+  // Firmware 2.3+: se despide para dormir estos segundos con el WiFi apagado (no es una desconexión)
+  duerme: z.number().int().positive().max(3600).optional(),
   // Firmware 2.2+: al (re)conectarse cuenta qué le pasó desde el último reporte
   diag: z
     .object({
@@ -33,6 +38,8 @@ const esquemaState = z.object({
       rr: z.string().max(40).optional(), // motivo del último reinicio (solo recién prendida)
       up: z.number().nonnegative().optional(), // segundos prendida
       ps: z.string().max(10).optional(), // ahorro del WiFi aplicado: "max" o "min"
+      wr: z.number().int().nonnegative().optional(), // veces que reinició el WiFi porque no llegaba al servidor
+      ant: z.string().max(20).optional(), // antena: final de su dirección y canal ("A1B2C3/6")
     })
     .optional(),
 });
@@ -41,6 +48,7 @@ const esquemaEvento = z.object({
   seq: z.number().int().positive(),
   tipo: z.enum(["PUERTA_ABIERTA", "PUERTA_CERRADA"]),
   ts: z.number().int().nonnegative().optional(),
+  hace: z.number().int().nonnegative().optional(), // segundos desde que pasó, con el reloj de la placa
 });
 
 const esquemaTelemetria = z.object({
@@ -50,6 +58,7 @@ const esquemaTelemetria = z.object({
   bat: z.number().int().min(0).max(100).optional(),
   mv: z.number().int().min(0).max(6000).optional(),
   carga: z.boolean().optional(),
+  pide: z.boolean().optional(), // todavía no sabe si tiene que quedar despierta: se le vuelve a decir
 });
 
 const esquemaAck = z.object({
@@ -89,6 +98,7 @@ interface Foto {
   bateria: number | null;
   cargando: boolean;
   rssi: number | null;
+  puertaAbierta: boolean | null;
   escrito: number; // última escritura en la base
   historial: number; // última lectura guardada en el historial
 }
@@ -96,6 +106,10 @@ const fotos = new Map<string, Foto>();
 // Último mensaje recibido de cada placa (para el watchdog, sin consultar la base)
 const ultimoVisto = new Map<string, number>();
 const arranque = Date.now();
+// Si falta tres veces seguidas ya no está durmiendo: se quedó sin WiFi o sin batería
+const DORMIDA_LIMITE_MS = (DORMIR_SEG * 3 + 30) * 1000;
+// Recién conectadas: al primer estado se les dice si tienen que quedar despiertas o pueden dormir
+const recienConectadas = new Set<string>();
 // Motivo de la última desconexión que vio el broker (se guarda en el evento DISPOSITIVO_OFFLINE)
 const motivos = new Map<string, string>();
 
@@ -123,6 +137,7 @@ async function marcarOnline(deviceId: string, extra: Prisma.DispositivoUpdateInp
     bateria: disp.bateria,
     cargando: disp.cargando,
     rssi: disp.wifiRssi,
+    puertaAbierta: disp.puertaAbierta,
     escrito: Date.now(),
     historial: previa?.historial ?? 0,
   });
@@ -158,6 +173,28 @@ async function registrarTelemetria(deviceId: string, t: z.infer<typeof esquemaTe
   }
 }
 
+/** Se despide para dormir: sigue "conectada" (la app la muestra durmiendo) y se espera que vuelva sola. */
+async function marcarDormida(deviceId: string) {
+  dormidas.add(deviceId);
+  ultimoVisto.set(deviceId, Date.now());
+  cancelarOffline(deviceId);
+  await cambiarDurmiendo(deviceId, true);
+}
+
+async function cambiarDurmiendo(deviceId: string, durmiendo: boolean) {
+  const r = await prisma.dispositivo.updateMany({ where: { deviceId, durmiendo: !durmiendo }, data: { durmiendo } });
+  if (r.count === 0) return;
+  const disp = await prisma.dispositivo.findUnique({ where: { deviceId }, select: { casaId: true } });
+  await emitirEstadoCasa(disp?.casaId);
+}
+
+/** Primer estado de cada conexión: lo que quedó pendiente mientras dormía y si tiene que quedar despierta. */
+function saludar(deviceId: string) {
+  void despertoPlaca(deviceId)
+    .then(() => mandarModo(deviceId))
+    .catch((err) => logger.warn({ err, deviceId }, "No se pudo mandar el modo a la placa"));
+}
+
 /** Texto del diagnóstico de la placa (firmware 2.2+) para el evento DISPOSITIVO_ONLINE. */
 function textoDiag(d: NonNullable<z.infer<typeof esquemaState>["diag"]>): string | null {
   const partes: string[] = [];
@@ -165,7 +202,9 @@ function textoDiag(d: NonNullable<z.infer<typeof esquemaState>["diag"]>): string
   if (d.cw) partes.push(`cortes WiFi: ${d.cw}${d.wifi ? ` (motivo ${d.wifi})` : ""}`);
   if (d.cm) partes.push(`cortes servidor: ${d.cm}`);
   if (d.up !== undefined) partes.push(`prendida hace ${Math.round(d.up / 60)} min`);
+  if (d.wr) partes.push(`WiFi reiniciado: ${d.wr}`);
   if (d.ps) partes.push(`ahorro WiFi: ${d.ps}`);
+  if (d.ant) partes.push(`antena: ${d.ant}`);
   return partes.length ? partes.join(" · ").slice(0, 190) : null;
 }
 
@@ -182,9 +221,10 @@ async function guardarDiag(deviceId: string, texto: string) {
 async function marcarOffline(deviceId: string) {
   fotos.delete(deviceId);
   ultimoVisto.delete(deviceId);
+  dormidas.delete(deviceId);
   const motivo = motivos.get(deviceId);
   motivos.delete(deviceId);
-  const r = await prisma.dispositivo.updateMany({ where: { deviceId, online: true }, data: { online: false } });
+  const r = await prisma.dispositivo.updateMany({ where: { deviceId, online: true }, data: { online: false, durmiendo: false } });
   if (r.count === 0) return;
   const disp = await prisma.dispositivo.findUnique({ where: { deviceId } });
   if (disp) {
@@ -236,7 +276,15 @@ async function manejar(deviceId: string, tipo: TipoMensaje, payload: Buffer) {
     case "state": {
       const s = parsear(esquemaState, payload, deviceId, tipo);
       if (!s) return;
-      if (!s.online) return programarOffline(deviceId);
+      if (!s.online) return dormidas.has(deviceId) ? undefined : programarOffline(deviceId);
+      if (s.duerme) return marcarDormida(deviceId);
+      const saluda = recienConectadas.delete(deviceId);
+      const f = fotos.get(deviceId);
+      if (saluda && f && dormidas.has(deviceId) && !s.diag?.rr && s.puerta && f.puertaAbierta === (s.puerta === "abierta")) {
+        // Se despertó solo a preguntar y no cambió nada: no se escribe en la base cada minuto
+        await registrarTelemetria(deviceId, s);
+        return saludar(deviceId);
+      }
       await marcarOnline(
         deviceId,
         {
@@ -251,6 +299,7 @@ async function manejar(deviceId: string, tipo: TipoMensaje, payload: Buffer) {
       );
       const diag = s.diag ? textoDiag(s.diag) : null;
       if (diag) await guardarDiag(deviceId, diag);
+      if (saluda) saludar(deviceId);
       return;
     }
     case "event": {
@@ -258,13 +307,16 @@ async function manejar(deviceId: string, tipo: TipoMensaje, payload: Buffer) {
       if (!e) return;
       const disp = await marcarOnline(deviceId);
       if (!disp) return;
-      await procesarEventoPuerta(disp, { abierta: e.tipo === "PUERTA_ABIERTA", seq: e.seq, ts: e.ts });
+      await procesarEventoPuerta(disp, { abierta: e.tipo === "PUERTA_ABIERTA", seq: e.seq, ts: e.ts, hace: e.hace });
       return;
     }
     case "telemetry": {
       const t = parsear(esquemaTelemetria, payload, deviceId, tipo);
       if (!t) return;
+      // La telemetría solo la manda despierta (armada, cargando o con el monitor abierto)
+      if (dormidas.delete(deviceId)) await cambiarDurmiendo(deviceId, false);
       await registrarTelemetria(deviceId, t);
+      if (t.pide) saludar(deviceId);
       return;
     }
     case "log":
@@ -292,21 +344,32 @@ export function iniciarManejadoresMqtt() {
   });
 
   alCambiarConexion((deviceId, conectado, motivo) => {
-    if (conectado) void enCola(deviceId, async () => void (await marcarOnline(deviceId)));
-    else programarOffline(deviceId, motivo);
+    if (conectado) {
+      recienConectadas.add(deviceId);
+      ultimoVisto.set(deviceId, Date.now());
+      if (!dormidas.has(deviceId)) void enCola(deviceId, async () => void (await marcarOnline(deviceId)));
+    } else {
+      recienConectadas.delete(deviceId);
+      // Durmiendo: desconectarse es lo normal. Si no vuelve, lo ve el control de cada minuto
+      if (!dormidas.has(deviceId)) programarOffline(deviceId, motivo);
+    }
   });
+
+  void reanudarArmados().catch((err) => logger.error({ err }, "No se pudieron retomar los armados"));
 
   // Cada minuto: placas marcadas online que ya no están conectadas al broker (respaldo) y
   // avisos/recordatorios de las que siguen sin conexión
   watchdog = setInterval(async () => {
     try {
-      const limite = Date.now() - config.DEVICE_OFFLINE_SEG * 1000;
-      const online = await prisma.dispositivo.findMany({ where: { online: true }, select: { deviceId: true, ultimaConexion: true } });
+      const online = await prisma.dispositivo.findMany({
+        where: { online: true },
+        select: { deviceId: true, ultimaConexion: true, durmiendo: true },
+      });
       for (const d of online) {
         if (placaConectada(d.deviceId)) continue;
         // Recién arrancado el servidor las placas tardan unos segundos en reconectarse
         const visto = Math.max(ultimoVisto.get(d.deviceId) ?? 0, d.ultimaConexion?.getTime() ?? 0, arranque);
-        if (visto < limite) void enCola(d.deviceId, () => marcarOffline(d.deviceId));
+        if (Date.now() - visto > (d.durmiendo ? DORMIDA_LIMITE_MS : config.DEVICE_OFFLINE_SEG * 1000)) void enCola(d.deviceId, () => marcarOffline(d.deviceId));
       }
       await revisarDesconectadas();
     } catch (err) {
@@ -320,6 +383,7 @@ export async function detenerManejadoresMqtt() {
   if (watchdog) clearInterval(watchdog);
   offlinePendientes.forEach((t) => clearTimeout(t));
   offlinePendientes.clear();
+  detenerArmados();
   await Promise.all(colas.values());
   _olvidarFotos();
 }
@@ -329,6 +393,8 @@ export function _olvidarFotos() {
   fotos.clear();
   ultimoVisto.clear();
   motivos.clear();
+  dormidas.clear();
+  recienConectadas.clear();
 }
 
 /** Para tests: procesa un mensaje como si viniera del broker y espera a que termine. */

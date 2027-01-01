@@ -47,6 +47,10 @@ bool enAhorro() { return aplicado_; }
 void avisarCorte() {
   if (psAplicado_ != WIFI_PS_MAX_MODEM || maxBloqueado_) return;
   unsigned long ahora = millis();
+  // Un corte del WiFi corta también el servidor, que se entera unos segundos después: es el mismo corte
+  static unsigned long ultimo = 0;
+  if (ultimo && ahora - ultimo < 90000UL) return;
+  ultimo = ahora ? ahora : 1;
   cortes_[iCorte_] = ahora ? ahora : 1;  // 0 = vacío (nunca "| 1": puede quedar en el futuro)
   iCorte_ = (iCorte_ + 1) % AHORRO_CORTES_MAX;
   // El más viejo de los últimos AHORRO_CORTES_MAX cortes, ¿está dentro de la ventana?

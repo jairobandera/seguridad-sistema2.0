@@ -1,10 +1,14 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { prisma } from "../src/core/prisma";
+import { enviarComando } from "../src/core/mqtt/comandos";
 import { app, auth, CLAVE, escenario, limpiarBase, vincularPlaca } from "./ayudas";
 
 vi.mock("../src/core/notificaciones/push", () => ({ enviarPush: vi.fn(async () => 1), esTokenPushValido: () => true }));
 vi.mock("../src/core/notificaciones/sms", () => ({ enviarSms: vi.fn(async () => ({ ok: true })), smsHabilitado: () => false }));
+
+// Las placas contestan enseguida (los armados que esperan se prueban en armado.test.ts)
+vi.mock("../src/core/mqtt/comandos", () => ({ enviarComando: vi.fn(async () => ({ ok: true, error: null })), resolverAck: vi.fn() }));
 
 let e: Awaited<ReturnType<typeof escenario>>;
 let dispositivoId: number;
@@ -176,12 +180,14 @@ describe("placas", () => {
   });
 
   it("reiniciar: solo dueño o admin; si no está conectado avisa que hay que desenchufarlo", async () => {
+    vi.mocked(enviarComando).mockResolvedValue(null); // no está conectado
     const ruta = `/api/dispositivos/${dispositivoId}/reiniciar`;
     expect((await request(app).post(ruta).set(auth(e.t.familiar))).status).toBe(403);
     expect((await request(app).post(ruta).set(auth(e.t.ajeno))).status).toBe(404);
     const r = await request(app).post(ruta).set(auth(e.t.dueno));
     expect(r.status).toBe(202);
     expect(r.body.mensaje).toMatch(/Desenchufalo/);
+    vi.mocked(enviarComando).mockResolvedValue({ ok: true, error: null });
   });
 
   it("ya no existen los endpoints que permitían falsear eventos o estados", async () => {

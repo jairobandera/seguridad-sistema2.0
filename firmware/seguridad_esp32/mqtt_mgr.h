@@ -10,6 +10,7 @@ namespace mqttmgr {
 struct Comando {
   char id[48];
   char cmd[24];
+  uint16_t dormir;  // "ahorro": segundos que puede dormir con el WiFi apagado (0 = no puede)
   int8_t activo;  // campo "activo" de "ahorro" y "monitor": 1, 0 o -1 si no vino
 };
 
@@ -20,11 +21,18 @@ struct Diag {
   uint32_t cortesMqtt = 0;      // cortes de la conexión con el servidor desde el último reporte
   const char* reinicio = nullptr;  // motivo del último reinicio (solo recién prendida)
   uint32_t prendidaSeg = 0;
+  uint32_t wifiReiniciado = 0;     // veces que reinició el WiFi porque no llegaba al servidor
+  const char* antena = "";         // ver red::antena()
   const char* ahorroWifi = "min";  // "max" o "min"
 };
 
 void configurar(const String& url, const String& user, const String& pass, const String& deviceId);
 void detener();
+// Para dormir: se despide del servidor y corta la conexión. despertar() la vuelve a abrir (con el WiFi ya conectado)
+void dormir();
+void despertar();
+// Intenta conectarse ya, sin esperar el próximo reintento
+void reconectar();
 bool conectado();
 // true una sola vez después de cada conexión (para publicar el estado)
 bool recienConectado();
@@ -36,7 +44,10 @@ uint32_t cortes();
 int publicarEstado(bool puertaAbierta, const String& ssid, int rssi, const String& ip, const bateria::Lectura& bat,
                    const Diag* diag = nullptr);
 int publicarEvento(const EventoPuerta& e);
-int publicarTelemetria(int rssi, const bateria::Lectura& bat);
+// `pideModo`: el servidor todavía no le dijo si tiene que quedar despierta o puede dormir
+int publicarTelemetria(int rssi, const bateria::Lectura& bat, bool pideModo);
+// Avisa que va a dormir `seg` segundos, para que no la den por desconectada
+int publicarDormir(uint16_t seg);
 int publicarAck(const char* id, bool ok, const char* error);
 // Texto del monitor serial (QoS 0, sin JSON)
 int publicarLog(const char* texto, size_t largo);

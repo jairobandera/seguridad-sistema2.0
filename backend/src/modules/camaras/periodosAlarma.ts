@@ -19,7 +19,12 @@ export async function periodosArmada(casaId: number, desde: number, hasta: numbe
   ]);
   // Cómo estaba al principio: lo dice el evento anterior. Si ya no hay (se limpian a los 90 días), el que sigue
   // o, si no cambió en todo este rato, cómo está ahora
-  let armada = previo ? previo.tipo === "ALARMA_ARMADA" : eventos.length ? eventos[0].tipo === "ALARMA_DESARMADA" : !!casa?.alarmaArmada;
+  const primero =
+    eventos[0] ??
+    (previo
+      ? null
+      : await prisma.evento.findFirst({ where: { casaId, tipo, fechaHora: { gt: new Date(hasta) } }, orderBy: { fechaHora: "asc" }, select: { tipo: true } }));
+  let armada = previo ? previo.tipo === "ALARMA_ARMADA" : primero ? primero.tipo === "ALARMA_DESARMADA" : !!casa?.alarmaArmada;
   let inicio = desde;
   const out: Periodo[] = [];
   for (const e of eventos) {

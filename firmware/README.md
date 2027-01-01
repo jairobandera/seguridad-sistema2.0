@@ -144,6 +144,7 @@ Con la alarma **desarmada**, el servidor le manda a la placa el comando `ahorro`
   (en el monitor: `[energia] 2 cortes en ahorro maximo: paso al ahorro normal del WiFi`);
 - apaga el destello de "todo OK" del LED.
 
+Esto vale cuando la placa **no puede dormir** (cargando, con el monitor abierto o con `DORMIR_DESARMADA 0`).
 Sigue igual: el WiFi conectado, el sensor de la puerta (se ve abierta/cerrada en vivo), el MQTT y la batería.
 Al **armar**, vuelve a modo normal. Con el Bluetooth abierto (configurar/cambiar WiFi) no hiberna.
 En el Monitor Serie se ve `[energia] ahorro activado (CPU 80 MHz)` / `[energia] modo normal (CPU 240 MHz)`.
@@ -151,6 +152,33 @@ En el Monitor Serie se ve `[energia] ahorro activado (CPU 80 MHz)` / `[energia] 
 El "sueño liviano" automático (que el procesador duerma entre vueltas del programa) no se puede activar: el core
 ESP32 de Arduino viene compilado sin `CONFIG_PM_ENABLE`. Lo que más gasta es el WiFi; para durar mucho más hace
 falta la conexión con TP4056 + MT3608 (abajo) o una pila más grande.
+
+## Dormir con la alarma desarmada (v2.3)
+Con la alarma **desarmada** la placa apaga el WiFi y el procesador, y se despierta:
+- **al instante si se abre o se cierra la puerta** (se conecta y avisa en unos segundos);
+- **sola cada 60 s**, unos 2 o 3 segundos, para preguntarle al servidor si la armaron;
+- si apretás **BOOT** (queda despierta 5 min).
+
+Con la alarma **armada no duerme nunca**: todo anda como antes. Solo duerme si el servidor se lo permite en esa conexión;
+si no le contesta, se queda despierta. Tampoco duerme recién prendida (2 min), cargando, sin pila, con el monitor
+abierto, con el Bluetooth abierto ni enchufada al USB de la computadora.
+
+**Al armar**, la app dice "Armando…" hasta que cada placa se despierta y confirma (hasta ~1 minuto).
+
+**Para subirle un programa a una placa dormida**: tocá BOOT (se despierta) y enchufala, o mantené BOOT apretado al enchufarla.
+
+Sin WiFi: prueba 20 s y vuelve a dormir; después de 10 intentos prueba cada 3 min. A los 20 min sin WiFi abre el
+Bluetooth 10 min (y después cada 6 h). Las aperturas quedan guardadas y se mandan al volver.
+
+Para apagarlo en una placa: `#define DORMIR_DESARMADA 0` en `config.h`.
+
+La luz roja de encendido de la placa queda siempre prendida (no la maneja el programa). Dormida gasta más que el
+chip: desoldarla suma algo de duración.
+
+## WiFi conectado pero sin datos (v2.3)
+A veces el WiFi figura conectado y no pasan datos (repetidor sin router, router que "se olvidó" de la placa). Antes
+quedaba así hasta 9 minutos. Ahora, a los **60 s sin llegar al servidor** reinicia el WiFi (y si sigue, a los 2, 4 y
+cada 5 min). Además se conecta siempre a la **antena más fuerte**, no a la primera que encuentra.
 
 ## Diagnóstico de desconexiones (v2.2)
 La placa cuenta los cortes del WiFi (y el motivo que da el ESP32: 200 = no ve al router, 8 = se desconectó, 15 =

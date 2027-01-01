@@ -7,7 +7,8 @@ import { sha256, tokenAleatorio } from "../../core/cripto";
 import { usuarioDe } from "../../core/auth/middleware";
 import { verificarAccesoCasa } from "../../core/auth/acceso";
 import { refrescarRoomsUsuario } from "../../core/socket";
-import { cambiarAlarma, estadoCasa } from "../alarma/alarma.service";
+import { estadoCasa } from "../alarma/alarma.service";
+import { cambiarAlarma, reintentarArmado } from "../alarma/armado.service";
 import { eventoDTO, incluirEvento } from "../eventos/evento.dto";
 import { esquemaEmail } from "../usuarios/usuario.publico";
 import { aplanarBarrio } from "../barrios/barrio.service";
@@ -69,6 +70,15 @@ casasRouter.put("/:id/alarma", async (req, res) => {
     .object({ armada: z.boolean(), excluir: z.array(z.number().int().positive()).max(50).optional() })
     .parse(req.body);
   res.json(await cambiarAlarma(u.id, id, armada, excluir));
+});
+
+/** Vuelve a intentar armar solo los dispositivos que no respondieron (los demás siguen como están). */
+casasRouter.post("/:id/alarma/reintentar", async (req, res) => {
+  const u = usuarioDe(req);
+  if (u.rol === "GUARDIA") throw prohibido("Los guardias no pueden armar ni desarmar alarmas");
+  const id = leerId(req.params.id);
+  await verificarAccesoCasa(u, id);
+  res.json(await reintentarArmado(u.id, id));
 });
 
 // Con la alarma desarmada, las aberturas y la conexión son el uso normal de la casa: no van en la actividad.

@@ -16,6 +16,16 @@ uint8_t motivoUltimoCorte();
 // ms que lleva caído el WiFi (0 si está conectado o no hay red configurada)
 unsigned long caidoHace();
 
+// El WiFi figura conectado pero no pasan datos: corta y vuelve a conectar buscando la mejor antena
+void reiniciar();
+// Antena a la que está conectada: final de su dirección y canal ("A1B2C3/6"), o vacío
+String antena();
+
+// Dormir: apaga la radio del todo. encender() la prende y se conecta directo a la antena de la última vez
+// (mucho más rápido que buscar); `buscar` = elegir de nuevo la mejor
+void apagar();
+void encender(bool buscar);
+
 // Prueba una red nueva (para el asistente de la app) sin bloquear
 void probar(const String& ssid, const String& pass);
 ResultadoWifi resultadoPrueba();

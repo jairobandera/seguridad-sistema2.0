@@ -17,5 +17,7 @@ void actualizar();
 // Tensión estable de la ventana de 10 s (sin las caídas del WiFi) y el % como en un celular:
 // cargando sube de a poco, sin cargador solo baja
 Lectura medir();
+// La última lectura de medir(), sin volver a calcular
+Lectura ultima();
 
 }  // namespace bateria
