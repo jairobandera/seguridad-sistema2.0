@@ -123,7 +123,7 @@ export default function InicioCliente() {
             />
             {armando ? (
               <Text variant="bodyMedium" style={{ marginTop: 8, color: colores.aviso, textAlign: "center" }}>
-                {faltan.length ? `Falta: ${faltan.map(nombreDispositivo).join(", ")}. ` : ""}
+                {faltan.length ? `Falta: ${faltan.map(nombreDispositivo).join(", ")}.\n` : ""}
                 {actual.alarmaArmada ? "Lo demás ya está armado." : "Puede tardar 1 minuto. Podés salir, todavía no suena."}
               </Text>
             ) : null}
