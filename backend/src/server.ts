@@ -11,6 +11,7 @@ import { cerrarVideoCamaras, iniciarVideoCamaras } from "./modules/camaras/video
 import { cerrarVideoGrabaciones, iniciarVideoGrabaciones } from "./modules/camaras/grabaciones.ws";
 import { detenerCopias, iniciarCopias } from "./modules/camaras/copia";
 import { detenerDescargas, iniciarDescargas } from "./modules/camaras/descargas";
+import { detenerVigilancia, iniciarVigilancia } from "./modules/camaras/vigilancia";
 
 const server = http.createServer(crearApp());
 iniciarSocket(server);
@@ -21,6 +22,7 @@ iniciarManejadoresMqtt();
 iniciarMantenimiento();
 iniciarCopias();
 iniciarDescargas();
+void iniciarVigilancia().catch((err) => logger.error({ err }, "No se pudo retomar la vigilancia de las cámaras"));
 
 server.listen(config.PORT, "0.0.0.0", () => {
   logger.info(`Servidor escuchando en http://0.0.0.0:${config.PORT}`);
@@ -34,6 +36,7 @@ async function apagar(senal: string) {
   detenerMantenimiento();
   detenerCopias();
   detenerDescargas();
+  detenerVigilancia();
   await detenerManejadoresMqtt();
   await cerrarBroker();
   await prisma.$disconnect();

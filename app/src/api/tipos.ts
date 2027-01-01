@@ -72,6 +72,20 @@ export interface EstadoCasa {
   armadoParcial: boolean;
   tieneGuardia: boolean;
   dispositivos: DispositivoCasa[];
+  /** Cámaras que pueden vigilar (buscar personas) con la alarma armada */
+  camaras?: CamaraVigia[];
+  /** Desde cuándo pueden avisar: antes es tiempo para salir de la casa */
+  camarasDesde?: string | null;
+}
+
+/** Una cámara dentro del armado. */
+export interface CamaraVigia {
+  id: number;
+  nombre: string;
+  /** Elegida para vigilar en este armado */
+  vigila: boolean;
+  /** Se espera su imagen, ya vigila, no respondió al armar o se cortó mientras vigilaba */
+  estado: "PENDIENTE" | "LISTO" | "FALLO" | "CAIDA" | null;
 }
 
 export interface Casa {
@@ -101,6 +115,9 @@ export interface Evento {
   valor: string | null;
   casa: { id: number; nombre: string | null; calle: string | null; numero: string | null; manzana: string | null; barrio: string | null } | null;
   dispositivo: { deviceId: string; nombre: string | null } | null;
+  /** La cámara que vio a una persona (PERSONA_DETECTADA) */
+  camara?: { id: number; nombre: string } | null;
+  tieneFoto?: boolean;
   usuario: { id: number; nombre: string } | null;
   estado: {
     estado: EstadoAtencion;

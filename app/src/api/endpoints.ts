@@ -81,9 +81,9 @@ export const yo = {
 export const casas = {
   mias: () => api<Casa[]>("/api/casas/mias"),
   obtener: (id: number) => api<Casa>(`/api/casas/${id}`),
-  /** `excluir`: dispositivos que quedan afuera de este armado (armado parcial) */
-  alarma: (id: number, armada: boolean, excluir: number[] = []) =>
-    api<{ estado: EstadoCasa; advertencia: string | null }>(`/api/casas/${id}/alarma`, { metodo: "PUT", cuerpo: { armada, excluir } }),
+  /** `excluir`: dispositivos que quedan afuera de este armado (armado parcial). `camaras`: las que vigilan */
+  alarma: (id: number, armada: boolean, excluir: number[] = [], camaras?: number[]) =>
+    api<{ estado: EstadoCasa; advertencia: string | null }>(`/api/casas/${id}/alarma`, { metodo: "PUT", cuerpo: { armada, excluir, camaras } }),
   /** Vuelve a intentar armar solo los dispositivos que no respondieron */
   reintentarAlarma: (id: number) =>
     api<{ estado: EstadoCasa; advertencia: string | null }>(`/api/casas/${id}/alarma/reintentar`, { metodo: "POST" }),
@@ -135,6 +135,8 @@ export const camaras = {
     api<AjustesCamara>(`/api/camaras/${id}/ajustes`, { metodo: "PUT", cuerpo: a }),
   /** Ruta de la foto actual (se pide con el token en la cabecera) */
   rutaFoto: (id: number) => `/api/camaras/${id}/foto`,
+  /** Foto de la persona que disparó la alarma */
+  rutaFotoDeteccion: (eventoId: number) => `/api/camaras/detecciones/${eventoId}`,
   grabaciones: (id: number, fecha: string, origen: OrigenGrabacion) =>
     api<GrabacionesDia>(`/api/camaras/${id}/grabaciones?fecha=${fecha}&origen=${origen}`),
   /** Días del mes ("AAAA-MM") con algo grabado */

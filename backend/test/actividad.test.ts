@@ -23,7 +23,7 @@ vi.mock("../src/core/prisma", () => {
       usuario: { findUnique: async () => ({ activo: true, tokenVersion: 0, rol: "CLIENTE" }) },
       casaMiembro: { findUnique: async () => ({ rol: "DUENO" }), findMany: async () => [] },
       dispositivo: { updateMany: async () => ({ count: 1 }), update: async ({ data }: { data: object }) => Object.assign(base.disp, data) },
-      casa: { findUnique: async () => ({ ...base.casa, dispositivos: [] }), findFirst: async () => ({ id: 3 }) },
+      casa: { findUnique: async () => ({ ...base.casa, dispositivos: [], camaras: [] }), findFirst: async () => ({ id: 3 }) },
       evento: {
         create: async ({ data }: { data: Fila }) => {
           const f = { ...data, id: base.eventos.length + 1 };

@@ -109,6 +109,8 @@ model Casa {
   // "Armando…": desde cuándo se espera que confirmen los dispositivos (null = no se está armando) y quién la armó
   armandoDesde          DateTime?
   armandoPorId          Int?
+  // Las cámaras que vigilan recién avisan desde acá (tiempo para salir de la casa)
+  camarasDesde          DateTime?
   // Código que el dueño comparte para que se registren sus familiares (ej. F-4HT8WQ)
   codigoFamilia         String?   @unique
   activa                Boolean   @default(true)
@@ -251,14 +253,25 @@ model Evento {
   casa          Casa?        @relation(fields: [casaId], references: [id], onDelete: SetNull)
   usuarioId     Int?
   usuario       Usuario?     @relation("EventoUsuario", fields: [usuarioId], references: [id], onDelete: SetNull)
+  // La cámara que vio a una persona (PERSONA_DETECTADA)
+  camaraId      Int?
+  camara        Camara?      @relation(fields: [camaraId], references: [id], onDelete: SetNull)
 
   notificaciones Notificacion[]
   estado         EventoEstado?
+  foto           EventoFoto?
 
   @@index([casaId, fechaHora])
   @@index([tipo, fechaHora])
   @@index([dispositivoId, fechaHora])
   @@index([fechaHora]) // limpieza de los eventos viejos
+}
+
+// Foto de la persona que vio la cámara (JPEG de ~40 KB). Aparte, para no traerla con cada lista de eventos
+model EventoFoto {
+  eventoId Int    @id
+  evento   Evento @relation(fields: [eventoId], references: [id], onDelete: Cascade)
+  datos    Bytes
 }
 
 model EventoEstado {
@@ -359,9 +372,15 @@ model Camara {
   copiaHasta         String?
   copiaEn            DateTime?
   copiaError         String?
+  // Elegida para vigilar en este armado (busca personas) y cómo está: PENDIENTE, LISTO, FALLO (no dio imagen al armar)
+  // o CAIDA (se cortó mientras vigilaba). null = no vigila
+  vigila             Boolean   @default(false)
+  vigilaEstado       String?
   creadoEn           DateTime  @default(now())
   casaId             Int
   casa               Casa      @relation(fields: [casaId], references: [id], onDelete: Cascade)
+
+  eventos Evento[]
 
   @@index([casaId])
 }

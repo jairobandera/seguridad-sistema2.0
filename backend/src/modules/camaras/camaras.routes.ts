@@ -32,6 +32,7 @@ import {
   vaciarMemoriaInterna,
   verificarAccesoCamaras,
 } from "./camaras.service";
+import { camaraGirando, sincronizar } from "./vigilancia";
 
 /**
  * Cámaras IP (docs/GUIA_CAMARAS.md).
@@ -83,6 +84,19 @@ camarasRouter.get("/casa/:casaId", async (req, res) => {
   ]);
   const externa = !!casa?.memoriaExterna && nubeConfigurada();
   res.json(camaras.map((c) => camaraDTO(c, externa)));
+});
+
+/** Foto de la persona que disparó la alarma. Solo quien puede ver las cámaras de esa casa. */
+camarasRouter.get("/detecciones/:eventoId", async (req, res) => {
+  const evento = await prisma.evento.findUnique({
+    where: { id: leerId(req.params.eventoId) },
+    select: { casaId: true, foto: { select: { datos: true } } },
+  });
+  if (!evento?.casaId || !evento.foto) throw noEncontrado("Ya no está la foto");
+  await verificarAccesoCamaras(usuarioDe(req), evento.casaId);
+  res.setHeader("Content-Type", "image/jpeg");
+  res.setHeader("Cache-Control", "private, max-age=86400");
+  res.send(evento.foto.datos);
 });
 
 camarasRouter.get("/:id/foto", async (req, res) => {
@@ -198,6 +212,7 @@ camarasRouter.post("/:id/ptz", async (req, res) => {
   const accion = esquemaPtz.parse(req.body);
   // Guardar una posición cambia la cámara para todos: la guardia solo mira y gira
   if (accion.accion === "guardar" && u.rol === "GUARDIA") throw prohibido("La guardia no puede guardar posiciones");
+  camaraGirando(camara.id);
   await controlarCamara(camara, accion);
   res.status(204).end();
 });
@@ -409,14 +424,17 @@ adminCamaras.put("/:id", async (req, res) => {
     data: { ...datosParaBase(datos), ...(datos.puertoOnvif === null && !dvrip ? { tienePtz: false } : {}) },
   });
   await olvidarCamara(id);
+  void sincronizar(camara.casaId, id);
   res.json(camaraAdminDTO(camara));
 });
 
 adminCamaras.delete("/:id", async (req, res) => {
   const id = leerId(req.params.id);
-  if (!(await prisma.camara.findUnique({ where: { id } }))) throw noEncontrado("Cámara no encontrada");
+  const camara = await prisma.camara.findUnique({ where: { id } });
+  if (!camara) throw noEncontrado("Cámara no encontrada");
   await prisma.camara.delete({ where: { id } });
   await olvidarCamara(id, true);
+  void sincronizar(camara.casaId, id);
   res.status(204).end();
 });
 

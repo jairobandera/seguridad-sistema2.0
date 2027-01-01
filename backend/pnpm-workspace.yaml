@@ -7,3 +7,6 @@ allowBuilds:
   esbuild: true
   '@embedded-postgres/windows-x64': true
   '@embedded-postgres/linux-x64': true
+  # No hacen falta: traen el programa ya compilado (el de onnxruntime solo baja la versión para placas de video)
+  onnxruntime-node: false
+  sharp: false

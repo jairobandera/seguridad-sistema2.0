@@ -69,6 +69,36 @@ export async function fotoStream(nombre: string, timeoutMs = 12_000): Promise<Bu
   return datos;
 }
 
+const nombreFotos = (camaraId: number) => `vig${camaraId}`;
+const INICIO_JPEG = Buffer.from([0xff, 0xd8]);
+const FIN_JPEG = Buffer.from([0xff, 0xd9]);
+const MAX_FOTO_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Las imágenes de la cámara una detrás de otra (JPEG), para vigilarla. Mucho más rápido que pedir fotos sueltas, que
+ * esperan hasta 4 s a un cuadro completo. Termina cuando se corta o se aborta.
+ */
+export async function* fotosContinuas(camaraId: number, signal: AbortSignal): AsyncGenerator<Buffer> {
+  const nombre = nombreFotos(camaraId);
+  await registrarStream(nombre, `ffmpeg:${nombreStream(camaraId)}#video=mjpeg`);
+  const r = await fetch(`${base()}/api/stream.mjpeg?src=${nombre}`, { signal });
+  if (!r.ok || !r.body) throw new Error(`go2rtc respondió ${r.status}`);
+  let pendiente: Buffer = Buffer.alloc(0);
+  for await (const trozo of r.body as unknown as AsyncIterable<Uint8Array>) {
+    pendiente = Buffer.concat([pendiente, trozo]);
+    for (;;) {
+      const a = pendiente.indexOf(INICIO_JPEG);
+      const b = a < 0 ? -1 : pendiente.indexOf(FIN_JPEG, a + 2);
+      if (b < 0) break;
+      yield Buffer.from(pendiente.subarray(a, b + 2));
+      pendiente = pendiente.subarray(b + 2);
+    }
+    if (pendiente.length > MAX_FOTO_BYTES) throw new Error("La cámara mandó algo que no es una imagen");
+  }
+}
+
+export const borrarFotosContinuas = (camaraId: number) => borrarStream(nombreFotos(camaraId));
+
 /**
  * ¿Responde el servidor de video (RTSP) de la cámara? Manda un OPTIONS: no necesita clave.
  * Sirve para saber si el puerto está bien abierto en el router.

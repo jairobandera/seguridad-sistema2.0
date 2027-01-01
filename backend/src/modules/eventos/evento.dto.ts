@@ -4,6 +4,8 @@ import { aplanarBarrio, selectCasaDireccion } from "../barrios/barrio.service";
 export const incluirEvento = {
   casa: { select: selectCasaDireccion },
   dispositivo: { select: { deviceId: true, nombre: true } },
+  camara: { select: { id: true, nombre: true } },
+  foto: { select: { eventoId: true } },
   usuario: { select: { id: true, nombre: true, apellido: true } },
   estado: { include: { guardia: { select: { id: true, nombre: true, apellido: true } } } },
 } satisfies Prisma.EventoInclude;
@@ -23,6 +25,9 @@ export function eventoDTO(e: EventoConRelaciones) {
     valor: e.valor,
     casa: e.casa ? aplanarBarrio(e.casa) : null,
     dispositivo: e.dispositivo,
+    /** La cámara que vio a una persona (PERSONA_DETECTADA) */
+    camara: e.camara,
+    tieneFoto: e.foto !== null,
     usuario: e.usuario ? { id: e.usuario.id, nombre: nombreCompleto(e.usuario) } : null,
     estado: e.estado
       ? {

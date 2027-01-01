@@ -66,10 +66,12 @@ casasRouter.put("/:id/alarma", async (req, res) => {
   const id = leerId(req.params.id);
   await verificarAccesoCasa(u, id);
   // `excluir`: ids de dispositivos que quedan afuera de este armado (armado parcial)
-  const { armada, excluir } = z
-    .object({ armada: z.boolean(), excluir: z.array(z.number().int().positive()).max(50).optional() })
+  // `camaras`: las que vigilan en este armado (buscan personas). Sin mandarlo: ninguna, o las que ya estaban si está armada
+  const ids = z.array(z.number().int().positive()).max(50).optional();
+  const { armada, excluir, camaras } = z
+    .object({ armada: z.boolean(), excluir: ids, camaras: ids })
     .parse(req.body);
-  res.json(await cambiarAlarma(u.id, id, armada, excluir));
+  res.json(await cambiarAlarma(u.id, id, armada, excluir, camaras));
 });
 
 /** Vuelve a intentar armar solo los dispositivos que no respondieron (los demás siguen como están). */

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import { Stack, ThemeProvider, router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { PaperProvider } from "react-native-paper";
@@ -15,6 +15,7 @@ import { AlarmaOverlay } from "@/components/AlarmaOverlay";
 import { AvisoActualizacion } from "@/components/AvisoActualizacion";
 import { ErrorReintentar } from "@/components/Estados";
 import { Bienvenida } from "@/components/Bienvenida";
+import { irACamara } from "@/components/camaras/irACamara";
 import { rutaInicio } from "@/sesion/acciones";
 import { temaClaro, temaNavegacion, temaOscuro } from "@/tema";
 
@@ -66,19 +67,33 @@ function Sesion() {
   }, [usuario]);
 
   // Tocar una notificación lleva a la pantalla correspondiente
+  // (también si la app estaba cerrada: se espera a que cargue la sesión)
+  const [tocada, setTocada] = useState<Notifications.NotificationResponse | null>(() =>
+    Platform.OS === "web" ? null : Notifications.getLastNotificationResponse(),
+  );
   useEffect(() => {
-    const sub = Notifications.addNotificationResponseReceivedListener((r) => {
-      const rol = useSesion.getState().usuario?.rol;
-      if (!rol) return;
-      const tipo = r.notification.request.content.data?.tipo;
+    const sub = Notifications.addNotificationResponseReceivedListener(setTocada);
+    return () => sub.remove();
+  }, []);
+  const rol = usuario?.rol;
+  const lista = !cargando && bienvenidaVista;
+  useEffect(() => {
+    if (!tocada || !rol || !lista) return;
+    const { tipo, casaId, camaraId } = (tocada.notification.request.content.data ?? {}) as { tipo?: string; casaId?: number; camaraId?: number };
+    const t = setTimeout(() => {
+      setTocada(null);
+      // Para que no vuelva a abrirse sola la próxima vez
+      if (Platform.OS !== "web") Notifications.clearLastNotificationResponse();
       if (rol === "GUARDIA" && (tipo === "ALARMA" || tipo === "OFFLINE")) router.navigate("/guardia/alertas");
+      // La disparó una cámara: se abre esa cámara
+      else if (rol === "CLIENTE" && tipo === "ALARMA" && casaId && camaraId) void irACamara(casaId, camaraId);
       else if (rol === "CLIENTE") {
         router.navigate(tipo === "ALARMA" || tipo === "OFFLINE" ? "/cliente/actividad" : tipo === "BATERIA" ? "/cliente/dispositivos" : "/cliente");
       }
       else router.navigate(rutaInicio(rol));
-    });
-    return () => sub.remove();
-  }, []);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [tocada, rol, lista]);
 
   if (cargando || !bienvenidaVista) return <Bienvenida />;
   // Hay sesión guardada pero no se pudo renovar (sin internet o servidor caído)

@@ -11,6 +11,7 @@ import { prisma } from "../../core/prisma";
  * | Alertas y alarmas (ALERTA / CRITICA)             | 1 año     |
  * | Notificaciones enviadas                          | 90 días   |
  * | Historial de batería                             | 30 días   |
+ * | Fotos de personas detectadas                     | 30 días   |
  * | Sesiones vencidas o cerradas, códigos vencidos   | 7 días    |
  */
 export const RETENCION_DIAS = {
@@ -18,6 +19,7 @@ export const RETENCION_DIAS = {
   eventosAlerta: 365,
   notificaciones: 90,
   historialBateria: 30,
+  fotos: 30,
   vencidos: 7,
 };
 
@@ -56,6 +58,8 @@ export async function limpiarViejos(ahora = new Date()) {
     codigos: await borrarEnTandas("CodigoVinculacion", `"expiraEn" < $1`, hace(ahora, RETENCION_DIAS.vencidos)),
     recuperaciones: await borrarEnTandas("RecuperacionPassword", `"expiraEn" < $1`, hace(ahora, RETENCION_DIAS.vencidos)),
   };
+  const { count: fotos } = await prisma.eventoFoto.deleteMany({ where: { evento: { fechaHora: { lt: hace(ahora, RETENCION_DIAS.fotos) } } } });
+  Object.assign(r, { fotos });
   const borradas = Object.values(r).reduce((a, b) => a + b, 0);
   if (borradas) logger.info(r, "Limpieza: datos viejos borrados");
   return r;

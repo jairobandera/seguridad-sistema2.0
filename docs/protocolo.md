@@ -159,6 +159,13 @@ solo a `dev/{deviceId}/cmd`.
   `ahorro activo:false` (`"LISTO"`). Con todos listos pasa a `alarmaArmada: true`; antes no suena nada. Al que no contesta en
   130 s le queda `"FALLO"` y se avisa (push `tipo: "ARMADO"`): la casa se arma con los demás, o no se arma si no contestó
   ninguno. `POST /api/casas/:id/alarma/reintentar` prueba solo con los que fallaron. Si uno aparece después, se arma solo.
+- **Cámaras que vigilan**: el mismo `PUT` acepta `camaras: [ids]` (sin mandarlo: ninguna, o las que ya estaban si está
+  armada). El servidor mira el video de esas cámaras (no usa ni cambia la detección de movimiento de la cámara) y, si ve a
+  una persona moviéndose, crea `PERSONA_DETECTADA` y dispara la alarma igual que una puerta (push con `camaraId`, SMS,
+  retardo de entrada). Entran en el armado como un dispositivo más: `estado` `PENDIENTE`, `LISTO`, `FALLO`, o `CAIDA` si
+  se corta 90 s mientras vigila (se avisa). Recién avisan desde `camarasDesde` (60 s después de tocar "armar", para
+  salir). Una misma cámara no repite el aviso antes de 2 minutos. La foto: `GET /api/camaras/detecciones/:eventoId`
+  (quien puede ver las cámaras de la casa; se borra a los 30 días).
 
 ---
 
@@ -197,11 +204,14 @@ type EstadoCasa = {
     excluido: boolean;          // armado parcial: no dispara la alarma ni alerta si se desconecta
     firmwareVersion: string | null; ultimaConexion: string | null;
   }[];
+  camaras: { id: number; nombre: string; vigila: boolean;
+             estado: 'PENDIENTE' | 'LISTO' | 'FALLO' | 'CAIDA' | null }[];
+  camarasDesde: string | null;  // desde cuándo pueden avisar las que vigilan
 };
 
 type EventoDTO = {
   id: number;
-  tipo: 'PUERTA_ABIERTA' | 'PUERTA_CERRADA' | 'ALARMA_ARMADA' | 'ALARMA_DESARMADA'
+  tipo: 'PERSONA_DETECTADA' | 'PUERTA_ABIERTA' | 'PUERTA_CERRADA' | 'ALARMA_ARMADA' | 'ALARMA_DESARMADA'
       | 'DISPOSITIVO_OFFLINE' | 'DISPOSITIVO_ONLINE' | 'DISPOSITIVO_VINCULADO' | 'BATERIA_BAJA' | 'PRUEBA';
   severidad: 'INFO' | 'ALERTA' | 'CRITICA';
   fechaHora: string;            // ISO
@@ -210,6 +220,7 @@ type EventoDTO = {
   casa: { id: number; nombre: string | null; calle: string | null; numero: string | null;
           manzana: string | null; barrio: string | null } | null;
   dispositivo: { deviceId: string; nombre: string | null } | null;
+  camara: { id: number; nombre: string } | null; tieneFoto: boolean;   // PERSONA_DETECTADA
   usuario: { id: number; nombre: string } | null;     // quién armó/desarmó
   estado: { estado: 'PENDIENTE' | 'EN_CURSO' | 'RESUELTO' | 'FALSA_ALARMA';
             guardia: { id: number; nombre: string } | null; nota: string | null } | null;

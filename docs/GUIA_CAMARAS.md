@@ -263,3 +263,17 @@ En la app, en el visor de cada cámara:
 | Se cambió la IP de la casa | No hay que hacer nada: el servidor toma la nueva cuando la placa se reconecta. |
 | El video tarda o se corta | Probá calidad **Baja** en la cámara (menos datos). La subida de internet de la casa limita la calidad. |
 | Aviso rojo "go2rtc no configurado" | Falta el paso 1 en la VPS (o `GO2RTC_URL` en `backend/.env` en tu PC). |
+
+## Cámaras que vigilan con la alarma armada
+Al armar, la app pregunta **"¿Qué cámaras vigilan?"** (se puede elegir ninguna). Si una de las elegidas ve a una persona
+moviéndose, suena la alarma igual que con una puerta, con la foto del momento. Anda con la app cerrada: el video lo
+mira el servidor y no sale a ningún otro servicio.
+
+- **Empieza 1 minuto después** de tocar "armar", para dar tiempo a salir.
+- **No distingue quién es**: no elegir una cámara donde vaya a quedar gente.
+- **Puede fallar** a oscuras, con alguien tapado o muy lejos, y confundirse con la tele o un espejo. Es un refuerzo: no
+  reemplaza a los sensores.
+- No usa la detección de movimiento de la cámara: puede estar apagada.
+- Usa internet de la casa mientras está armada (Testigo en calidad baja: unos 100 kbps, ~370 MB cada 8 horas por cámara).
+- En el servidor, una cámara sin movimiento usa cerca del 4 % de un núcleo. Con movimiento, hasta ~20 %; las imágenes se
+  analizan de a una, así que con muchas cámaras a la vez la detección tarda un poco más.

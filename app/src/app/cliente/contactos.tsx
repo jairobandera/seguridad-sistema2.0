@@ -43,7 +43,7 @@ export default function Contactos() {
       ) : (
         <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
           <Text style={{ color: tema.colors.onSurfaceVariant }}>
-            Si se abre la puerta con la alarma armada, les mandamos un SMS a vos y a estas personas (hasta {MAX}).
+            Si suena la alarma, les mandamos un SMS a vos y a estas personas (hasta {MAX}).
           </Text>
           {lista.map((c) => (
             <Card key={c.id}>

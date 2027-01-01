@@ -1,6 +1,8 @@
-import { memo } from "react";
+import { memo, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { Icon, Text, useTheme } from "react-native-paper";
+import { Icon, IconButton, Text, useTheme } from "react-native-paper";
+import { DialogoDeteccion } from "@/components/camaras/FotoDeteccion";
+import { useSesion } from "@/store/sesion";
 import type { Evento } from "@/api/tipos";
 import { colorSeveridad, direccion, fechaCorta, textoEstadoAtencion, textoEvento } from "@/utils/formato";
 
@@ -11,6 +13,9 @@ interface Props {
 
 function EventoItemBase({ evento, mostrarCasa }: Props) {
   const tema = useTheme();
+  const [verFoto, setVerFoto] = useState(false);
+  // La guardia ve las cámaras desde la ficha de la casa, si el admin lo habilitó
+  const esCliente = useSesion((s) => s.usuario?.rol === "CLIENTE");
   const { titulo, icono } = textoEvento(evento);
   // Colores en hex: se les agrega transparencia para el fondo del ícono
   const color = colorSeveridad[evento.severidad];
@@ -29,6 +34,12 @@ function EventoItemBase({ evento, mostrarCasa }: Props) {
           {evento.estado ? ` · ${textoEstadoAtencion[evento.estado.estado]}${evento.estado.guardia ? ` (${evento.estado.guardia.nombre})` : ""}` : ""}
         </Text>
       </View>
+      {evento.tieneFoto && esCliente ? (
+        <>
+          <IconButton icon="image" accessibilityLabel="Ver la foto" onPress={() => setVerFoto(true)} style={{ margin: 0 }} />
+          <DialogoDeteccion evento={verFoto ? evento : null} alCerrar={() => setVerFoto(false)} />
+        </>
+      ) : null}
     </View>
   );
 }

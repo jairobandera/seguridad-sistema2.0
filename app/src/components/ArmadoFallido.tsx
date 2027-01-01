@@ -1,17 +1,18 @@
 import { useState } from "react";
 import { Button, Card, Dialog, Icon, Portal, Text } from "react-native-paper";
 import { View } from "react-native";
-import type { DispositivoCasa } from "@/api/tipos";
+import type { CamaraVigia, DispositivoCasa } from "@/api/tipos";
 import { nombreDispositivo } from "@/components/DispositivoFila";
 import { colores } from "@/tema";
 
 interface Props {
   dispositivos: DispositivoCasa[];
+  camaras: CamaraVigia[];
   armada: boolean;
   /** Vuelve a intentar solo con los que fallaron */
   alReintentar: () => void;
-  /** Sigue armada sin los que fallaron */
-  alDejarAfuera: (ids: number[]) => void;
+  /** Sigue armada sin los que fallaron: dispositivos que quedan afuera y cámaras que siguen vigilando */
+  alDejarAfuera: (excluir: number[], camaras: number[]) => void;
   /** No se armó ninguno y no quiere seguir intentando */
   alCancelar: () => void;
 }
@@ -24,15 +25,18 @@ const juntar = (n: string[]) => (n.length > 1 ? `${n.slice(0, -1).join(", ")} y 
  */
 export function ArmadoFallido({ armando, ...resto }: Props & { armando: boolean }) {
   // Se desmonta mientras se arma: si el intento nuevo también falla, el cartel vuelve a salir
-  if (armando || !resto.dispositivos.some((d) => d.armado === "FALLO")) return null;
+  if (armando || !(resto.dispositivos.some((d) => d.armado === "FALLO") || resto.camaras.some((c) => c.estado === "FALLO"))) return null;
   return <Cartel {...resto} />;
 }
 
-function Cartel({ dispositivos, armada, alReintentar, alDejarAfuera, alCancelar }: Props) {
+function Cartel({ dispositivos, camaras, armada, alReintentar, alDejarAfuera, alCancelar }: Props) {
   const [cerrado, setCerrado] = useState(false);
   const fallaron = dispositivos.filter((d) => d.armado === "FALLO");
-  const nombres = juntar(fallaron.map(nombreDispositivo));
-  const listos = juntar(dispositivos.filter((d) => d.armado === "LISTO").map(nombreDispositivo));
+  const camarasFallaron = camaras.filter((c) => c.estado === "FALLO");
+  const camarasListas = camaras.filter((c) => c.vigila && c.estado !== "FALLO");
+  const todosFallaron = [...fallaron.map(nombreDispositivo), ...camarasFallaron.map((c) => c.nombre)];
+  const nombres = juntar(todosFallaron);
+  const listos = juntar([...dispositivos.filter((d) => d.armado === "LISTO").map(nombreDispositivo), ...camarasListas.map((c) => c.nombre)]);
   const titulo = armada ? `No se armó: ${nombres}` : "La alarma no se armó";
 
   return (
@@ -57,15 +61,22 @@ function Cartel({ dispositivos, armada, alReintentar, alDejarAfuera, alCancelar 
           <Dialog.Icon icon="shield-alert" color={colores.peligro} />
           <Dialog.Title style={{ textAlign: "center" }}>{titulo}</Dialog.Title>
           <Dialog.Content style={{ gap: 8 }}>
-            <Text variant="bodyLarge">{`${nombres} no ${fallaron.length > 1 ? "respondieron" : "respondió"}.`}</Text>
+            <Text variant="bodyLarge">{`${nombres} no ${todosFallaron.length > 1 ? "respondieron" : "respondió"}.`}</Text>
             <Text variant="bodyMedium">
               {armada ? `${listos || "El resto"} ya ${listos.includes(" y ") ? "quedaron armadas" : "quedó armada"}. ` : "La casa está SIN alarma. "}
-              Fijate que tenga batería y que haya WiFi.
+              {fallaron.length ? "Fijate que tenga batería y que haya WiFi." : "Fijate que la cámara esté enchufada y que haya internet."}
             </Text>
           </Dialog.Content>
           <Dialog.Actions style={{ flexWrap: "wrap" }}>
             {armada ? (
-              <Button onPress={() => alDejarAfuera([...fallaron, ...dispositivos.filter((d) => d.excluido)].map((d) => d.id))}>Dejar afuera</Button>
+              <Button 
+                onPress={() =>
+                  alDejarAfuera(
+                    [...fallaron, ...dispositivos.filter((d) => d.excluido)].map((d) => d.id),
+                    camarasListas.map((c) => c.id),
+                  )
+                }
+              >Dejar afuera</Button>
             ) : (
               <Button onPress={alCancelar}>Cancelar</Button>
             )}

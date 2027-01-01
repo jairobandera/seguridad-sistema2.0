@@ -48,7 +48,7 @@ interface TextoEvento {
 }
 
 /** Texto amigable para cada tipo de evento (con el nombre del dispositivo: "Puerta trasera"). */
-export function textoEvento(e: Pick<Evento, "tipo" | "usuario" | "severidad" | "dispositivo" | "valor">): TextoEvento {
+export function textoEvento(e: Pick<Evento, "tipo" | "usuario" | "severidad" | "dispositivo" | "valor" | "camara">): TextoEvento {
   const nombre = e.dispositivo?.nombre?.trim();
   switch (e.tipo) {
     case "PUERTA_ABIERTA": {
@@ -57,11 +57,13 @@ export function textoEvento(e: Pick<Evento, "tipo" | "usuario" | "severidad" | "
     }
     case "PUERTA_CERRADA":
       return { titulo: nombre ? `Se cerró ${nombre}` : "Se cerró la puerta", icono: "door-closed" };
-    case "ALARMA_ARMADA":
-      return {
-        titulo: `${e.usuario ? `${e.usuario.nombre} armó la alarma` : "Alarma armada"}${e.valor ? ` (parcial · ${e.valor.replace(/^Sin: /, "sin ")})` : ""}`,
-        icono: "shield-check",
-      };
+    case "PERSONA_DETECTADA":
+      return { titulo: e.camara ? `¡La cámara ${e.camara.nombre} vio a una persona!` : "¡Una cámara vio a una persona!", icono: "account-alert" };
+    case "ALARMA_ARMADA": {
+      // "Sin: Ventana · no respondió: Puerta · vigila: Comedor"
+      const detalle = e.valor?.replace(/^Sin: /, "parcial, sin ");
+      return { titulo: `${e.usuario ? `${e.usuario.nombre} armó la alarma` : "Alarma armada"}${detalle ? ` (${detalle})` : ""}`, icono: "shield-check" };
+    }
     case "ALARMA_DESARMADA":
       return { titulo: e.usuario ? `${e.usuario.nombre} desarmó la alarma` : "Alarma desarmada", icono: "shield-off-outline" };
     case "DISPOSITIVO_OFFLINE":

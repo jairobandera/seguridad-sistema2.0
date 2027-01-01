@@ -21,7 +21,10 @@ const ultimoSmsPorCasa = new Map<number, number>();
 export async function estadoCasa(casaId: number) {
   const casa = await prisma.casa.findUnique({
     where: { id: casaId },
-    include: { dispositivos: { orderBy: { vinculadoEn: "asc" } } },
+    include: {
+      dispositivos: { orderBy: { vinculadoEn: "asc" } },
+      camaras: { where: { activa: true }, orderBy: [{ orden: "asc" }, { id: "asc" }], select: { id: true, nombre: true, vigila: true, vigilaEstado: true } },
+    },
   });
   if (!casa) return null;
   const dispositivos = casa.dispositivos.map((d) => ({
@@ -55,6 +58,9 @@ export async function estadoCasa(casaId: number) {
     armadoParcial: dispositivos.some((d) => d.excluido),
     tieneGuardia: (await barrioConGuardiaDeCasa(casa.id)) !== null,
     dispositivos,
+    /** Cámaras que pueden vigilar (buscar personas) con la alarma armada, y cómo está cada una */
+    camaras: casa.camaras.map((c) => ({ id: c.id, nombre: c.nombre, vigila: c.vigila, estado: c.vigilaEstado })),
+    camarasDesde: casa.camarasDesde?.toISOString() ?? null,
   };
 }
 
@@ -72,6 +78,8 @@ interface NuevoEvento {
   severidad: Severidad;
   casaId: number | null;
   dispositivoId?: number | null;
+  camaraId?: number | null;
+  foto?: Buffer;
   usuarioId?: number | null;
   alarmaArmada: boolean;
   fechaHora?: Date;
@@ -90,6 +98,8 @@ export async function crearEvento(d: NuevoEvento): Promise<EventoDTO> {
       severidad: d.severidad,
       casaId: d.casaId,
       dispositivoId: d.dispositivoId ?? null,
+      camaraId: d.camaraId ?? null,
+      foto: d.foto ? { create: { datos: d.foto } } : undefined,
       usuarioId: d.usuarioId ?? null,
       alarmaArmada: d.alarmaArmada,
       fechaHora: d.fechaHora ?? new Date(),
@@ -159,19 +169,23 @@ async function dispararAlarma(evento: EventoDTO, casaId: number) {
   }
   const { miembrosIds, guardiasIds } = await destinatarios(casaId);
   const lugar = direccionCasa(evento.casa);
-  const que = nombreDispositivo(evento.dispositivo?.nombre, "la puerta");
+  const camara = evento.camara;
+  const que = camara ? `la cámara ${camara.nombre} vio a una persona` : `se abrió ${nombreDispositivo(evento.dispositivo?.nombre, "la puerta")}`;
   await enviarPush(
     [...miembrosIds, ...guardiasIds],
     {
-      titulo: `🚨 ¡ALARMA! ${nombreDispositivo(evento.dispositivo?.nombre, "Puerta")} abierta`,
-      cuerpo: `${lugar}: se abrió ${que} con la alarma armada`,
-      datos: { tipo: "ALARMA", eventoId: evento.id, casaId },
+      titulo: camara
+        ? `🚨 ¡ALARMA! Persona detectada en ${camara.nombre}`
+        : `🚨 ¡ALARMA! ${nombreDispositivo(evento.dispositivo?.nombre, "Puerta")} abierta`,
+      cuerpo: `${lugar}: ${que} con la alarma armada`,
+      // Con `camaraId`, al tocar la notificación la app abre esa cámara
+      datos: { tipo: "ALARMA", eventoId: evento.id, casaId, ...(camara ? { camaraId: camara.id } : {}) },
       alarma: true,
       tipo: "ALARMA",
     },
     evento.id,
   );
-  await enviarSmsCasa(casaId, evento.id, `ALERTA: se abrió ${que} en ${lugar} con la alarma armada.`);
+  await enviarSmsCasa(casaId, evento.id, `ALERTA: ${que} en ${lugar} con la alarma armada.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -263,12 +277,33 @@ export async function procesarEventoPuerta(
   });
   await emitirEstadoCasa(casa.id);
 
-  if (severidad === "CRITICA") {
-    await dispararAlarma(evento, casa.id);
-  } else if (severidad === "ALERTA") {
-    // Retardo de entrada: si nadie desarma a tiempo, se dispara la alarma
-    programarRetardo(casa.id, evento, casa.retardoEntradaSeg);
-  }
+  await sonar(evento, casa);
+  return evento;
+}
+
+/** Dispara la alarma ya, o después del retardo de entrada si la casa lo tiene y nadie desarma a tiempo. */
+async function sonar(evento: EventoDTO, casa: { id: number; retardoEntradaSeg: number }) {
+  if (evento.severidad === "CRITICA") await dispararAlarma(evento, casa.id);
+  else if (evento.severidad === "ALERTA") programarRetardo(casa.id, evento, casa.retardoEntradaSeg);
+}
+
+/**
+ * Una cámara que vigila vio a una persona: lo mismo que abrir una puerta con la alarma armada.
+ * null = mientras tanto la desarmaron o dejó de vigilar.
+ */
+export async function registrarPersona(camaraId: number, foto: Buffer): Promise<EventoDTO | null> {
+  const camara = await prisma.camara.findUnique({ where: { id: camaraId }, include: { casa: true } });
+  if (!camara?.vigila || !camara.casa.alarmaArmada) return null;
+  const evento = await crearEvento({
+    tipo: "PERSONA_DETECTADA",
+    severidad: camara.casa.retardoEntradaSeg > 0 ? "ALERTA" : "CRITICA",
+    casaId: camara.casaId,
+    camaraId,
+    foto,
+    alarmaArmada: true,
+    origen: "CAMARA",
+  });
+  await sonar(evento, camara.casa);
   return evento;
 }
 

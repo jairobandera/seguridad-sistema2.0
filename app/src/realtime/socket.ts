@@ -70,7 +70,7 @@ export function conectarTiempoReal(qc: QueryClient) {
     if (e.casa) qc.invalidateQueries({ queryKey: ["eventos", e.casa.id] });
     qc.invalidateQueries({ queryKey: ["guardia"] });
     const rol = useSesion.getState().usuario?.rol;
-    if (e.severidad === "CRITICA" && e.tipo === "PUERTA_ABIERTA" && rol !== "ADMIN") {
+    if (e.severidad === "CRITICA" && (e.tipo === "PUERTA_ABIERTA" || e.tipo === "PERSONA_DETECTADA") && rol !== "ADMIN") {
       useAlarma.getState().mostrar(e);
     }
   });

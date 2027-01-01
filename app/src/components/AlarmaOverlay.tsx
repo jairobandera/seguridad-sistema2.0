@@ -6,11 +6,13 @@ import { router } from "expo-router";
 import { useAlarma } from "@/store/alarma";
 import { useSesion } from "@/store/sesion";
 import { casas } from "@/api/endpoints";
+import { FotoDeteccion } from "@/components/camaras/FotoDeteccion";
+import { irACamara } from "@/components/camaras/irACamara";
 import { direccion, fechaCorta } from "@/utils/formato";
 
 const sirena = require("../../assets/sounds/alarma.wav");
 
-/** Pantalla roja con sirena cuando se abre la puerta con la alarma armada (app abierta). */
+/** Pantalla roja con sirena cuando se abre la puerta o una cámara ve a alguien con la alarma armada (app abierta). */
 export function AlarmaOverlay() {
   const evento = useAlarma((s) => s.evento);
   const cerrar = useAlarma((s) => s.cerrar);
@@ -39,17 +41,25 @@ export function AlarmaOverlay() {
   const esGuardia = usuario?.rol === "GUARDIA";
   const esMiembro = !!usuario?.casas.some((c) => c.id === evento.casa?.id);
 
+  // Si la disparó una cámara, al apagarla se va a esa cámara. Con un sensor, sigue todo como siempre
+  const camara = esMiembro ? evento.camara : null;
+  const apagar = () => {
+    cerrar();
+    if (camara && evento.casa) void irACamara(evento.casa.id, camara.id);
+  };
   const desarmar = async () => {
     if (evento.casa) await casas.alarma(evento.casa.id, false).catch(() => undefined);
-    cerrar();
+    apagar();
   };
 
   return (
-    <Modal visible animationType="fade" onRequestClose={cerrar} statusBarTranslucent>
+    <Modal visible animationType="fade" onRequestClose={apagar} statusBarTranslucent>
       <View style={estilos.fondo}>
         <Icon source="alarm-light" size={96} color="#FFFFFF" />
         <Text variant="displaySmall" style={estilos.titulo}>
-          ¡{(evento.dispositivo?.nombre?.trim() || "Puerta").toUpperCase()} ABIERTA!
+          {evento.tipo === "PERSONA_DETECTADA"
+            ? `¡PERSONA EN ${(evento.camara?.nombre ?? "LA CASA").toUpperCase()}!`
+            : `¡${(evento.dispositivo?.nombre?.trim() || "Puerta").toUpperCase()} ABIERTA!`}
         </Text>
         <Text variant="titleLarge" style={estilos.texto}>
           {direccion(evento.casa)}
@@ -58,7 +68,14 @@ export function AlarmaOverlay() {
           La alarma estaba armada · {fechaCorta(evento.fechaHora)}
         </Text>
 
+        {camara && evento.tieneFoto ? <FotoDeteccion eventoId={evento.id} style={estilos.foto} /> : null}
+
         <View style={estilos.botones}>
+          {camara ? (
+            <Button mode="contained" buttonColor="#FFFFFF" textColor="#B71C1C" icon="cctv" onPress={apagar} contentStyle={estilos.boton}>
+              Ver cámara
+            </Button>
+          ) : null}
           {esMiembro ? (
             <Button mode="contained" buttonColor="#FFFFFF" textColor="#B71C1C" icon="shield-off-outline" onPress={desarmar} contentStyle={estilos.boton}>
               Fui yo, desarmar
@@ -84,7 +101,7 @@ export function AlarmaOverlay() {
               Llamar al 911
             </Button>
           ) : null}
-          <Button mode="text" textColor="#FFFFFF" onPress={cerrar} contentStyle={estilos.boton}>
+          <Button mode="text" textColor="#FFFFFF" onPress={apagar} contentStyle={estilos.boton}>
             Silenciar
           </Button>
         </View>
@@ -97,6 +114,7 @@ const estilos = StyleSheet.create({
   fondo: { flex: 1, backgroundColor: "#B71C1C", alignItems: "center", justifyContent: "center", padding: 24 },
   titulo: { color: "#FFFFFF", fontWeight: "800", marginTop: 16, textAlign: "center" },
   texto: { color: "#FFFFFF", marginTop: 8, textAlign: "center" },
-  botones: { marginTop: 40, alignSelf: "stretch", gap: 12 },
+  foto: { marginTop: 20, maxWidth: 420, borderRadius: 12 },
+  botones: { marginTop: 32, alignSelf: "stretch", gap: 12 },
   boton: { paddingVertical: 8 },
 });

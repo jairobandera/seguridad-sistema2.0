@@ -15,6 +15,7 @@ import { Cargando, ErrorReintentar, Vacio } from "@/components/Estados";
 import { DispositivoFila, nombreDispositivo, resumenConexion, resumenPuertas } from "@/components/DispositivoFila";
 import { useArmadoParcial } from "@/components/ArmadoParcial";
 import { ArmadoFallido } from "@/components/ArmadoFallido";
+import { CamarasVigilando } from "@/components/camaras/CamarasVigilando";
 import { usePitidoArmando } from "@/hooks/usePitidoArmando";
 import { direccion } from "@/utils/formato";
 import { colores } from "@/tema";
@@ -34,8 +35,8 @@ export default function InicioCliente() {
   // La casa que se empezó a armar desde ESTE celular (solo acá suena el pitido)
   const [armandoCasa, setArmandoCasa] = useState<number | null>(null);
   const alarma = useMutation({
-    mutationFn: (p: { armar: boolean; excluir?: number[]; reintentar?: boolean }) =>
-      p.reintentar ? casas.reintentarAlarma(actual!.id) : casas.alarma(actual!.id, p.armar, p.excluir),
+    mutationFn: (p: { armar: boolean; excluir?: number[]; camaras?: number[]; reintentar?: boolean }) =>
+      p.reintentar ? casas.reintentarAlarma(actual!.id) : casas.alarma(actual!.id, p.armar, p.excluir, p.camaras),
     onMutate: (p) => setArmandoCasa(p.armar ? actual!.id : null),
     onSuccess: (r, p) => {
       qc.setQueryData<Casa[]>(["casas", "mias"], (l) =>
@@ -52,6 +53,7 @@ export default function InicioCliente() {
   });
 
   const dispositivos = actual?.estado?.dispositivos ?? [];
+  const camaras = actual?.estado?.camaras ?? [];
   const enviandoArmar = alarma.isPending && alarma.variables.armar;
   const armando = enviandoArmar || actual?.estado?.armando === true;
   usePitidoArmando(armando && armandoCasa !== null && armandoCasa === actual?.id);
@@ -66,13 +68,13 @@ export default function InicioCliente() {
     // Después de dibujar (un efecto no puede cambiar el estado directamente)
     setTimeout(() => {
       setArmandoCasa(null);
-      if (!estado.alarmaArmada || estado.dispositivos.some((d) => d.armado === "FALLO")) return;
+      if (!estado.alarmaArmada || estado.dispositivos.some((d) => d.armado === "FALLO") || estado.camaras?.some((c) => c.estado === "FALLO")) return;
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       if (estado.dispositivos.some((d) => d.puertaAbierta && !d.excluido)) setAviso("Ojo: la alarma quedó armada pero hay algo abierto.");
       else setAviso(estado.armadoParcial ? "Alarma armada (parcial)" : "Alarma armada");
     }, 0);
   }, [armando, armandoCasa, actual]);
-  const parcial = useArmadoParcial(actual?.id ?? 0, dispositivos, (excluir) => alarma.mutate({ armar: true, excluir }));
+  const parcial = useArmadoParcial(actual?.id ?? 0, dispositivos, camaras, (excluir, vigilan) => alarma.mutate({ armar: true, excluir, camaras: vigilan }));
 
   if (isLoading) return <Cargando />;
   if (error) return <ErrorReintentar error={error} alReintentar={refetch} />;
@@ -89,7 +91,7 @@ export default function InicioCliente() {
 
   const esDueno = actual.rolCasa === "DUENO";
   const afuera = dispositivos.filter((d) => d.excluido);
-  const faltan = dispositivos.filter((d) => d.armado === "PENDIENTE");
+  const faltan = [...dispositivos.filter((d) => d.armado === "PENDIENTE").map(nombreDispositivo), ...camaras.filter((c) => c.estado === "PENDIENTE").map((c) => c.nombre)];
   const puertas = resumenPuertas(dispositivos);
   const conexion = resumenConexion(dispositivos);
   const agregar = () => router.push({ pathname: "/cliente/asistente", params: { casaId: actual.id, modo: "nueva" } });
@@ -123,10 +125,11 @@ export default function InicioCliente() {
             />
             {armando ? (
               <Text variant="bodyMedium" style={{ marginTop: 8, color: colores.aviso, textAlign: "center" }}>
-                {faltan.length ? `Falta: ${faltan.map(nombreDispositivo).join(", ")}.\n` : ""}
+                {faltan.length ? `Falta: ${faltan.join(", ")}.\n` : ""}
                 {actual.alarmaArmada ? "Lo demás ya está armado." : "Puede tardar 1 minuto. Podés salir, todavía no suena."}
               </Text>
             ) : null}
+            {actual.alarmaArmada ? <CamarasVigilando camaras={camaras} desde={actual.estado?.camarasDesde} /> : null}
             {afuera.length ? (
               <Text variant="bodyMedium" style={{ marginTop: 8, color: colores.aviso, textAlign: "center" }}>
                 {actual.alarmaArmada ? "Armada parcial" : "Parcial"} · afuera: {afuera.map(nombreDispositivo).join(", ")}
@@ -143,10 +146,11 @@ export default function InicioCliente() {
         <ArmadoFallido
           key={actual.id}
           dispositivos={dispositivos}
+          camaras={camaras}
           armada={actual.alarmaArmada}
           armando={armando}
           alReintentar={() => alarma.mutate({ armar: true, reintentar: true })}
-          alDejarAfuera={(ids) => alarma.mutate({ armar: true, excluir: ids })}
+          alDejarAfuera={(excluir, vigilan) => alarma.mutate({ armar: true, excluir, camaras: vigilan })}
           alCancelar={() => alarma.mutate({ armar: false })}
         />
 
